@@ -70,7 +70,7 @@ jobs:
             extra-trusted-public-keys = hydra.lab004.dev-1:gPXVaEarmWgIFDuqmpf+9gXetBCC9jxzkZg+CZ8cC+M=
 
       - name: Build BCM2837 kernel and Kernel Collection
-        run: nix build -L .#legacyPackages.x86_64-linux.kernel.arm64.bcm2837.release .#legacyPackages.x86_64-linux.kc.arm64.bcm2837 .#legacyPackages.pd.arm64.xnu-loader-bcm2837-arm64
+        run: nix build -L .#legacyPackages.x86_64-linux.kernel.arm64.bcm2837.release .#legacyPackages.x86_64-linux.kc.arm64.bcm2837 .#legacyPackages.pd.arm64.xnu-loader-bcm2837
 
       - name: Verify kernel and collection artifacts
         run: |

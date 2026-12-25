@@ -27,7 +27,7 @@ stdenv.mkDerivation {
 
     # Keep this list explicit: only bundles in this list are boot-collection members.
     # This includes the platform and generic storage/USB/HID/networking families;
-    # Raspberry-specific SD, DWC2, LAN9514, Wi-Fi, Bluetooth, V3D/VCHIQ and audio
+    # Raspberry-specific DWC2, LAN9514/LAN7800, Wi-Fi, Bluetooth, V3D/VCHIQ and audio
     # drivers still need their own XNU-12377 ports before those devices can be claimed.
     required_kexts=(
       corecrypto.kext
