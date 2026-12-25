@@ -1275,8 +1275,8 @@ let
         apfsprogs = pkgs.apfsprogs;
         efiBinary = "BOOTAA64.EFI";
         imageFileName = "puredarwin-rpi3.img";
-        espMB = 64;
-        rootMB = 1024;
+        espMB = 128;
+        rootMB = 2048;
         bootArgs = "cpus=4 wifi=1 -v debug=0x218 -nogzalloc_mode keepsyms=1 serial=1 no_interrupt_masked_debug=1";
       };
       imageArm64VirtMinimalReleaseBuild = pkgs.callPackage ../image.nix {
