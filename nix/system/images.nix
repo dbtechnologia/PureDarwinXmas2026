@@ -127,6 +127,8 @@ let
     # Raspberry Pi 3B/3B+ and Pi 2 Model B v1.2 share the BCM2837 target.
     kernel-arm64-bcm2837 = kernelArm64Bcm2837Build;
     kc-arm64-bcm2837 = kcArm64Bcm2837Build;
+    # PureDarwin's pinned ARM64 booti loader, built for bcm2837.
+    xnu-loader-bcm2837-arm64 = xnu-loader.packages.${system}.kernel-arm64;
     # Cross toolchain, exposed so out-of-tree flakes (e.g. checkm8-tools'
     # PongoOS build) can link Mach-O with the real cctools ld64.
     arm64-cross-toolchain = arm64CrossToolchain;

@@ -70,7 +70,7 @@ jobs:
             extra-trusted-public-keys = hydra.lab004.dev-1:gPXVaEarmWgIFDuqmpf+9gXetBCC9jxzkZg+CZ8cC+M=
 
       - name: Build BCM2837 kernel and Kernel Collection
-        run: nix build -L .#legacyPackages.x86_64-linux.kernel.arm64.bcm2837.release .#legacyPackages.x86_64-linux.kc.arm64.bcm2837
+        run: nix build -L .#legacyPackages.x86_64-linux.kernel.arm64.bcm2837.release .#legacyPackages.x86_64-linux.kc.arm64.bcm2837 .#legacyPackages.pd.arm64.xnu-loader-bcm2837-arm64
 
       - name: Verify kernel and collection artifacts
         run: |
@@ -78,8 +78,10 @@ jobs:
           test -s result/System/Library/Kernels/kernel.release.bcm2837
           test -s result-1/kernel
           test -s result-1/System/Library/Kernels/kernel.release.bcm2837
+          test -s result-2/boot/xnu-loader.Image
           file result/System/Library/Kernels/kernel.release.bcm2837
           file result-1/kernel
+          file result-2/boot/xnu-loader.Image
 
       - name: Upload BCM2837 boot artifacts
         uses: actions/upload-artifact@v4
@@ -89,4 +91,5 @@ jobs:
             result/System/Library/Kernels/kernel.release.bcm2837
             result-1/kernel
             result-1/System/Library/Kernels/kernel.release.bcm2837
+            result-2/boot/xnu-loader.Image
           if-no-files-found: error

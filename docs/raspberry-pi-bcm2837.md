@@ -53,13 +53,27 @@ nix build -L .#legacyPackages.x86_64-linux.kc.arm64.bcm2837
 ```
 
 The second output depends on the first and assembles the matching boot
-collection. The collection includes the ARM platform expert, generic HFS+/FAT
-storage, USB, HID, networking, wireless-family and framebuffer bundles built
-by this tree. This is the platform foundation, not evidence that Raspberry
-specific devices already work: the BCM2837 SDHCI/SDHost, DWC2 USB host,
-LAN9514/LAN7800, CYW43438/CYW43455 Wi-Fi, Bluetooth, V3D/VCHIQ and PWM/DMA
-audio drivers still require a port to the XNU 12377 KEXT build and real-board
-validation.
+collection. The collection includes the ARM platform expert, the ported BCM2837 Arasan
+SDHCI storage driver, generic HFS+/FAT storage, USB, HID, networking,
+wireless-family and framebuffer bundles built by this tree. The SDHCI port is
+not yet build- or hardware-validated. The alternative BCM2837 SDHost controller,
+DWC2 USB host, LAN9514/LAN7800, CYW43438/CYW43455 Wi-Fi, Bluetooth, V3D/VCHIQ
+and PWM/DMA audio drivers still require their own XNU 12377 ports and validation.
 
 The same BCM2837 kernel target applies to Pi 3B, Pi 3B+ and Pi 2 Model B v1.2.
 It does not apply to Pi 2 v1.0/v1.1 (32-bit BCM2836) or Pi 4 (BCM2711).
+## ARM64 boot loader
+
+The flake also exposes PureDarwin's pinned ARM64 Linux Image loader for the
+BCM2837 platform:
+
+```sh
+nix build -L .#legacyPackages.pd.arm64.xnu-loader-bcm2837-arm64
+```
+
+The output is `boot/xnu-loader.Image`; it is intended for U-Boot's `booti`
+command. The corresponding XNU Kernel Collection is passed as a newc CPIO
+initrd module at `/EFI/BOOT/kernel`, with the XNU boot arguments at
+`/EFI/BOOT/boot-args.txt`. A boot bundle is not yet a complete SD-card release:
+the Pi's USB, Ethernet, wireless, graphics acceleration, audio and full root
+userland still need integration and board validation.
