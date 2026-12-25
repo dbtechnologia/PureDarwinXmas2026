@@ -40,6 +40,7 @@
 , kernelArm64T8103Build
 , kernelArm64T8103DebugBuild
 , kernelArm64Bcm2837Build
+, splitBaseSystemArm64Bcm2837
 , kernelArm64Bcm2837DebugBuild
 , kernelArm64Sun50iBuild
 , kernelArm64Sun50iDebugBuild
@@ -1262,7 +1263,7 @@ let
         bootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 hid-legacy-shim=1 msgbuf=1048576 boot-uuid=${lib.toUpper rootUUID} qwxvariant=LE_X13S pdmsm=1 pdmsmfb=1 csr-active-config=0x20 dtrace_kernel_symbol_mode=1";
       };
       imageArm64Bcm2837Build = pkgs.callPackage ../image.nix {
-        baseSystem = splitBaseSystemArm64VirtMinimal;
+        baseSystem = splitBaseSystemArm64Bcm2837;
         # fastfetch needs libFoundation, which the minimal base system does not
         # carry; the no-GL build is the one that does not also want Mesa.
         extraPackages = [
@@ -1276,7 +1277,7 @@ let
         imageFileName = "puredarwin-rpi3.img";
         espMB = 64;
         rootMB = 1024;
-        bootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=1 no_interrupt_masked_debug=1";
+        bootArgs = "cpus=4 wifi=1 -v debug=0x218 -nogzalloc_mode keepsyms=1 serial=1 no_interrupt_masked_debug=1";
       };
       imageArm64VirtMinimalReleaseBuild = pkgs.callPackage ../image.nix {
         baseSystem = splitBaseSystemArm64VirtMinimalRelease;
