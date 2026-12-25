@@ -10,6 +10,7 @@
 #include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/IOMemoryDescriptor.h>
 #include <IOKit/IOLib.h>
+#include <libkern/OSByteOrder.h>
 
 /*
  * ARMCTRL lives at peripheral base + 0xB000; the interrupt registers are the
@@ -34,7 +35,7 @@ pd_bcm283x_periph_base(void)
 
 	OSData *pb = OSDynamicCast(OSData, root->getProperty("peripheral-base"));
 	if (pb != NULL && pb->getLength() >= (unsigned)sizeof(uint32_t)) {
-		base = *(const uint32_t *)pb->getBytesNoCopy();
+		base = OSSwapBigToHostInt32(*(const uint32_t *)pb->getBytesNoCopy());
 	}
 	root->release();
 	return base;

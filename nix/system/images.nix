@@ -93,6 +93,13 @@ let
     xnuLoaderRiscv64 = xnu-loader.packages.${system}.kernel-riscv64 or null;
     kcTools = kc-tools.packages.${system}.default;
   };
+  # Raspberry Pi 3 / Pi 2 v1.2: expose the board-specific XNU 12377 kernel
+  # and the matching boot Kernel Collection as regular flake outputs.
+  kcArm64Bcm2837Build = pkgs.callPackage ../pkgs/toolchain/kc-arm64-bcm2837.nix {
+    inherit kcTools;
+    kernel = kernelArm64Bcm2837Build;
+    kexts = kextsArm64Build;
+  };
   # Image contents (see nix/image-contents.nix).
   imageContents = import ../image-contents.nix {
     pd = pd.x86_64;
@@ -117,6 +124,11 @@ let
     ;
   # Investigative builds, not image contents.
   probePackages = {
+    # Raspberry Pi 3B/3B+ and Pi 2 Model B v1.2 share the BCM2837 target.
+    kernel-arm64-bcm2837 = kernelArm64Bcm2837Build;
+    kc-arm64-bcm2837 = kcArm64Bcm2837Build;
+    # PureDarwin's pinned ARM64 booti loader, built for bcm2837.
+    xnu-loader-bcm2837-arm64 = xnu-loader.packages.${system}.kernel-arm64;
     # Cross toolchain, exposed so out-of-tree flakes (e.g. checkm8-tools'
     # PongoOS build) can link Mach-O with the real cctools ld64.
     arm64-cross-toolchain = arm64CrossToolchain;

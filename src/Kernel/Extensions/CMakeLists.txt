@@ -167,6 +167,8 @@ if(PUREDARWIN_ARM64)
     add_subdirectory(Graphics/PDTegraDisplay)
     add_subdirectory(USB/PDTegraXUSB)
     add_subdirectory(Storage/PDSun50iSD)
+    # BCM2837 Arasan SD card controller, for Pi 3 and Pi 2 v1.2.
+    add_subdirectory(Storage/PDRaspberryPiSD)
     add_subdirectory(Platform/Qualcomm/PDQcomTLMM)
     add_subdirectory(Bus/PDQcomGeniI2C)
     add_subdirectory(USB/PDGadgetFamily)

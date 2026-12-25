@@ -170,9 +170,15 @@ static bool
 pd_is_bus(IORegistryEntry *entry)
 {
 	OSData *compat = OSDynamicCast(OSData, entry->getProperty("compatible"));
+	OSData *deviceType = OSDynamicCast(OSData, entry->getProperty("device_type"));
 
-	return pd_compat_has(compat, "simple-bus") || pd_compat_has(compat, "qcom,geni-se-qup") ||
-	    pd_compat_has(compat, "qcom,dwc3");
+	/* The Raspberry Pi's peripheral container is labelled bcm2837-io,
+	 * not simple-bus. Publish its children so SDHCI and the other SoC
+	 * devices receive their own IOKit nubs. */
+	return pd_compat_has(compat, "simple-bus") ||
+	    pd_compat_has(compat, "qcom,geni-se-qup") ||
+	    pd_compat_has(compat, "qcom,dwc3") ||
+	    pd_compat_has(deviceType, "bcm2837-io");
 }
 
 // a board's own devices, imported from its tree by the loader. configure() stops at the root's
@@ -588,6 +594,11 @@ PDArmPlatformExpert::getModelName(char *name, int maxLength)
  * so the interrupt controller has to be chosen at runtime: writing
  * ICC_SRE_EL1 on a Pi is an undefined instruction and panics the kernel.
  */
+/*
+ * True only for SoCs using the BCM283x legacy ARMCTRL interrupt controller.
+ * Do not classify every "raspberrypi,*" board as BCM283x: BCM2711 (Pi 4)
+ * is a different platform and routes interrupts through a GIC-400.
+ */
 static bool
 pd_platform_is_bcm283x(void)
 {
@@ -598,25 +609,51 @@ pd_platform_is_bcm283x(void)
 
 	OSData *compat = OSDynamicCast(OSData, root->getProperty("compatible"));
 	if (compat != NULL) {
-		const char *str = (const char *)compat->getBytesNoCopy();
-		unsigned len = compat->getLength();
-
-		/* "compatible" is a list of NUL-separated strings. */
-		for (unsigned i = 0; str != NULL && i < len; ) {
-			const char *entry = str + i;
-			unsigned remain = len - i;
-
-			if (strncmp(entry, "raspberrypi", 11) == 0 ||
-			    strncmp(entry, "bcm2837", 7) == 0 ||
-			    strncmp(entry, "bcm2835", 7) == 0) {
+		/* Prefer the SoC compatible: it is independent of the board name. */
+		static const char *const socs[] = {
+			"brcm,bcm2835", "brcm,bcm2836", "brcm,bcm2837", "brcm,bcm2710",
+			"bcm2835", "bcm2836", "bcm2837", "bcm2710"
+		};
+		for (unsigned int i = 0; i < sizeof(socs) / sizeof(socs[0]); i++) {
+			if (pd_compat_has(compat, socs[i])) {
 				isBcm = true;
 				break;
 			}
-			unsigned n = 0;
-			while (n < remain && entry[n] != '\0') n++;
-			i += n + 1;
+		}
+
+		/*
+		 * Some firmware/loader trees only publish a board compatible.
+		 * Enumerate known BCM283x boards explicitly; the broad "raspberrypi"
+		 * prefix would incorrectly catch the BCM2711 Pi 4 and BCM2712 Pi 5.
+		 */
+		static const char *const boards[] = {
+			"raspberrypi,model-zero",
+			"raspberrypi,model-zero-2-w",
+			"raspberrypi,zero-2-w",
+			"raspberrypi,2-model-b",
+			"raspberrypi,3-model-b",
+			"raspberrypi,3-model-b-plus",
+			"raspberrypi,3-model-a-plus"
+		};
+		for (unsigned int i = 0; !isBcm && i < sizeof(boards) / sizeof(boards[0]); i++) {
+			isBcm = pd_compat_has(compat, boards[i]);
 		}
 	}
+
+	/* Keep the synthetic BCM2837 tree used by the existing Pi bring-up path. */
+	if (!isBcm) {
+		OSData *model = OSDynamicCast(OSData, root->getProperty("model"));
+		if (model != NULL) {
+			const char *name = (const char *)model->getBytesNoCopy();
+			isBcm = (model->getLength() == sizeof("BCM2837") &&
+			    memcmp(name, "BCM2837", sizeof("BCM2837")) == 0) ||
+			    (model->getLength() == sizeof("BCM2836") &&
+			    memcmp(name, "BCM2836", sizeof("BCM2836")) == 0) ||
+			    (model->getLength() == sizeof("BCM2835") &&
+			    memcmp(name, "BCM2835", sizeof("BCM2835")) == 0);
+		}
+	}
+
 	root->release();
 	return isBcm;
 }
