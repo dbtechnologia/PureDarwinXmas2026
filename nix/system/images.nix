@@ -58,6 +58,7 @@ let
     pdvkspinArm64Build pdvktriArm64Build pkgconfArm64Build pkgs protocolBufferBuild puredarwingopArm64Build
     pvrVulkanArm64 pvrVulkanIpdArm64 pythonArm64Build quartzcoreBuild quartzcoreMsmArm64Build riscv64CrossToolchain
     screenshotBuild securityArm64Build settingsBuild sharedMimeInfoBuild splitBaseSystemArm64Sc8280xp
+    splitBaseSystemArm64Bcm2837
     splitBaseSystemArm64VirtMinimal splitBaseSystemArm64VirtMinimalRelease splitBaseSystemArm64VirtUserland
     splitBaseSystemArm64VirtWayland sqliteArm64Build sqliteBuild startupNotificationArm64Build sudoArm64Build
     sun50iDhcpArm64Bundle sun50iGlRootArm64Bundle swayArm64Build swiftRuntimeArm64Build swiftRuntimeBuild
@@ -96,7 +97,7 @@ let
   # Raspberry Pi 3 / Pi 2 v1.2: expose the board-specific XNU 12377 kernel
   # and the matching boot Kernel Collection as regular flake outputs.
   kcArm64Bcm2837Build = pkgs.callPackage ../pkgs/toolchain/kc-arm64-bcm2837.nix {
-    inherit kcTools;
+    kcTools = kc-tools.packages.${system}.default;
     kernel = kernelArm64Bcm2837Build;
     kexts = kextsArm64Build;
   };
