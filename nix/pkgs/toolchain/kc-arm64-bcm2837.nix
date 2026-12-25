@@ -51,7 +51,7 @@ stdenv.mkDerivation {
       IOGraphicsFamily.kext
       IOGOPFramebuffer.kext
     )
-    for bundle in "${required_kexts[@]}"; do
+    for bundle in "''${required_kexts[@]}"; do
       if [ ! -d "$KEXTS/$bundle" ]; then
         echo "missing BCM2837 boot-collection bundle: $KEXTS/$bundle" >&2
         exit 1
