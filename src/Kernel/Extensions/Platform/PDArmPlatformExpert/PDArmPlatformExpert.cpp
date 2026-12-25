@@ -170,9 +170,15 @@ static bool
 pd_is_bus(IORegistryEntry *entry)
 {
 	OSData *compat = OSDynamicCast(OSData, entry->getProperty("compatible"));
+	OSData *deviceType = OSDynamicCast(OSData, entry->getProperty("device_type"));
 
-	return pd_compat_has(compat, "simple-bus") || pd_compat_has(compat, "qcom,geni-se-qup") ||
-	    pd_compat_has(compat, "qcom,dwc3");
+	/* The Raspberry Pi's peripheral container is labelled bcm2837-io,
+	 * not simple-bus. Publish its children so SDHCI and the other SoC
+	 * devices receive their own IOKit nubs. */
+	return pd_compat_has(compat, "simple-bus") ||
+	    pd_compat_has(compat, "qcom,geni-se-qup") ||
+	    pd_compat_has(compat, "qcom,dwc3") ||
+	    pd_compat_has(deviceType, "bcm2837-io");
 }
 
 // a board's own devices, imported from its tree by the loader. configure() stops at the root's

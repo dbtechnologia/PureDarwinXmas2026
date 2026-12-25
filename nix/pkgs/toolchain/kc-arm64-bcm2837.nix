@@ -34,6 +34,7 @@ stdenv.mkDerivation {
       PDArmPlatformExpert.kext
       IOPCIFamily.kext
       IOStorageFamily.kext
+      PDRaspberryPiSD.kext
       msdosfs.kext
       HFSEncodings.kext
       hfs.kext
@@ -63,6 +64,7 @@ stdenv.mkDerivation {
       -kext "$KEXTS/PDArmPlatformExpert.kext" \
       -kext "$KEXTS/IOPCIFamily.kext" \
       -kext "$KEXTS/IOStorageFamily.kext" \
+      -kext "$KEXTS/PDRaspberryPiSD.kext" \
       -kext "$KEXTS/msdosfs.kext" \
       -kext "$KEXTS/HFSEncodings.kext" \
       -kext "$KEXTS/hfs.kext" \
