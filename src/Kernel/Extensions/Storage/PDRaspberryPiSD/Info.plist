@@ -20,6 +20,32 @@
 	<string>1.0.0</string>
 	<key>IOKitPersonalities</key>
 	<dict>
+		<key>Raspberry Pi BCM283x SDHOST (Linux FDT)</key>
+		<dict>
+			<key>CFBundleIdentifier</key>
+			<string>org.puredarwin.kext.PDRaspberryPiSD</string>
+			<key>IOClass</key>
+			<string>BCM2837SDHost</string>
+			<key>IONameMatch</key>
+			<string>mmc</string>
+			<key>IOProbeScore</key>
+			<integer>8000</integer>
+			<key>IOProviderClass</key>
+			<string>IOPlatformDevice</string>
+		</dict>
+		<key>Raspberry Pi BCM283x SDHOST (Apple DT)</key>
+		<dict>
+			<key>CFBundleIdentifier</key>
+			<string>org.puredarwin.kext.PDRaspberryPiSD</string>
+			<key>IOClass</key>
+			<string>BCM2837SDHost</string>
+			<key>IONameMatch</key>
+			<string>sdhost</string>
+			<key>IOProbeScore</key>
+			<integer>8000</integer>
+			<key>IOProviderClass</key>
+			<string>IOPlatformDevice</string>
+		</dict>
 		<key>Raspberry Pi Arasan SDHCI</key>
 		<dict>
 			<key>CFBundleIdentifier</key>

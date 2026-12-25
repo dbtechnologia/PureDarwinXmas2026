@@ -1384,18 +1384,46 @@ BCM2837SDHCI::wifiModeEnabled(void)
 const char *
 BCM2837SDHCI::waitForCardHostVerdict(void)
 {
-	/*
-	 * The first PureDarwin Raspberry Pi storage port has the Arasan SDHCI
-	 * controller only. The legacy SDHost arbitration remains a future
-	 * extension point; claim the physical SD pins before using them.
-	 */
-	if (BCM2837SDCardOwner::claim(BCM2837SDCardOwner::kOwnerSDHCI) ||
-	    BCM2837SDCardOwner::owner() == BCM2837SDCardOwner::kOwnerSDHCI) {
-		return "sdhci";
+	// BCM2837SDHost::start() publishes resource "BCM2837SDCardHost" with
+	// "sdhost" or "sdhci" on every path once it has run. If it never runs
+	// (old DTB without an "sdhost" node, driver failed to match) the wait
+	// times out and the card stays here.
+	//
+	// Ownership itself is decided by BCM2837SDCardOwner's compare-and-swap,
+	// not by the timeout: on timeout this claims the card, and only if
+	// sdhost has not already claimed it. If sdhost has, its verdict is on
+	// the way (it publishes on every path after claiming), so keep waiting.
+	// resourceMatching() matches on the key's presence only
+	// (IOService.cpp resourceMatching()), hence the value check below.
+	uint64_t timeout = 15ULL * kSecondScale;
+	for (int round = 0; round < 8; round++) {
+		OSDictionary *match = IOService::resourceMatching("BCM2837SDCardHost");
+		if (match == NULL) {
+			break;
+		}
+		IOService *res = IOService::waitForMatchingService(match, timeout);
+		match->release();
+		if (res != NULL) {
+			OSString *val = OSDynamicCast(OSString, res->getProperty("BCM2837SDCardHost"));
+			bool onSDHost = (val != NULL && val->isEqualTo("sdhost"));
+			res->release();
+			return onSDHost ? "sdhost" : "sdhci";
+		}
+		if (BCM2837SDCardOwner::claim(BCM2837SDCardOwner::kOwnerSDHCI)) {
+			IOLog("BCM2837SDHCI: no sdhost verdict within 15 s - taking the SD card\n");
+			return "sdhci";
+		}
+		if (BCM2837SDCardOwner::owner() == BCM2837SDCardOwner::kOwnerSDHCI) {
+			return "sdhci"; // sdhost handed it back; its verdict is just late
+		}
+		IOLog("BCM2837SDHCI: sdhost owns the SD card but has not finished - waiting\n");
 	}
-	IOLog("BCM2837SDHCI: SD card ownership unavailable; refusing to touch GPIO48-53\n");
+	// sdhost claimed the card and never finished within ~2 minutes. The
+	// pins are its; touching them now could corrupt the card.
+	IOLog("BCM2837SDHCI: sdhost never reported - leaving the SD card alone\n");
 	return "sdhost";
 }
+
 bool
 BCM2837SDHCI::start(IOService *provider)
 {

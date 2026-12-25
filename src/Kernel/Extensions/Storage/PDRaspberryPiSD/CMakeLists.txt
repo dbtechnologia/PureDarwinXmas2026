@@ -5,6 +5,7 @@ set_property(TARGET PDRaspberryPiSD.kext PROPERTY OUTPUT_NAME PDRaspberryPiSD)
 
 target_sources(PDRaspberryPiSD.kext PRIVATE
     BCM2837SDHCI.cpp
+    BCM2837SDHost.cpp
     BCM2837SDIODevice.cpp
     BCM2837Mailbox.cpp
 )

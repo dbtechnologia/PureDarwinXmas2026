@@ -33,6 +33,34 @@ pd_bcm283x_periph_base(void)
 
 	if (root == NULL) return base;
 
+	/*
+	 * The Linux FDT passed by U-Boot does not carry this project's
+	 * "peripheral-base" extension. Derive the base from the SoC compatible:
+	 * BCM2835 peripherals start at 0x20000000; BCM2836/37 and BCM2710 at
+	 * 0x3f000000. BCM2711 is deliberately not classified as BCM283x.
+	 */
+	OSData *compat = OSDynamicCast(OSData, root->getProperty("compatible"));
+	if (compat != NULL) {
+		const char *p = (const char *)compat->getBytesNoCopy();
+		unsigned int len = compat->getLength();
+		for (unsigned int off = 0; p != NULL && off < len; ) {
+			const char *entry = p + off;
+			unsigned int remain = len - off;
+			unsigned int n = 0;
+			while (n < remain && entry[n] != '\0') n++;
+			if ((n == sizeof("brcm,bcm2836") - 1 && strncmp(entry, "brcm,bcm2836", n) == 0) ||
+			    (n == sizeof("brcm,bcm2837") - 1 && strncmp(entry, "brcm,bcm2837", n) == 0) ||
+			    (n == sizeof("brcm,bcm2710") - 1 && strncmp(entry, "brcm,bcm2710", n) == 0) ||
+			    (n == sizeof("bcm2836") - 1 && strncmp(entry, "bcm2836", n) == 0) ||
+			    (n == sizeof("bcm2837") - 1 && strncmp(entry, "bcm2837", n) == 0) ||
+			    (n == sizeof("bcm2710") - 1 && strncmp(entry, "bcm2710", n) == 0)) {
+				base = 0x3f000000;
+				break;
+			}
+			off += n + 1;
+		}
+	}
+
 	OSData *pb = OSDynamicCast(OSData, root->getProperty("peripheral-base"));
 	if (pb != NULL && pb->getLength() >= (unsigned)sizeof(uint32_t)) {
 		base = OSSwapBigToHostInt32(*(const uint32_t *)pb->getBytesNoCopy());
@@ -40,6 +68,7 @@ pd_bcm283x_periph_base(void)
 	root->release();
 	return base;
 }
+
 #define BCM2835_ARMCTRL_SIZE     0x1000
 
 #define kIRQBasicPending         0x200
