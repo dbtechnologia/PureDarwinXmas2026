@@ -40,3 +40,26 @@ interrupt delivery, SD root, USB, Ethernet, Wi-Fi, Bluetooth, display and
 audio. Test Pi 2 v1.2 independently, with the board-specific PWM audio pin
 routing. The Pi 4 needs a separate bring-up and must not be marked supported
 on the strength of the BCM2837 results.
+
+## Reproducible BCM2837 build outputs
+
+The BCM2837 release kernel and its boot Kernel Collection are exposed as
+separate flake outputs. From the PureDarwin source root on a supported Nix
+host, run:
+
+```sh
+nix build -L .#legacyPackages.x86_64-linux.kernel.arm64.bcm2837.release
+nix build -L .#legacyPackages.x86_64-linux.kc.arm64.bcm2837
+```
+
+The second output depends on the first and assembles the matching boot
+collection. The collection includes the ARM platform expert, generic HFS+/FAT
+storage, USB, HID, networking, wireless-family and framebuffer bundles built
+by this tree. This is the platform foundation, not evidence that Raspberry
+specific devices already work: the BCM2837 SDHCI/SDHost, DWC2 USB host,
+LAN9514/LAN7800, CYW43438/CYW43455 Wi-Fi, Bluetooth, V3D/VCHIQ and PWM/DMA
+audio drivers still require a port to the XNU 12377 KEXT build and real-board
+validation.
+
+The same BCM2837 kernel target applies to Pi 3B, Pi 3B+ and Pi 2 Model B v1.2.
+It does not apply to Pi 2 v1.0/v1.1 (32-bit BCM2836) or Pi 4 (BCM2711).

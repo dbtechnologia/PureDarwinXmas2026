@@ -1,11 +1,14 @@
 name: Build minimal image
 
 on:
-#  Don't enable due to workflow limits & schedule can only run on the default branch
-#  pull_request:
-#    branches: [upstream-xnu-12377]
-#  push:
-#    branches: [upstream-xnu-12377]
+  # The board-specific job is limited to changes that affect the XNU/platform/kext build.
+  # The full image remains a manual workflow.
+  pull_request:
+    branches: [main]
+    paths:
+      - "nix/**"
+      - "src/Kernel/**"
+      - ".github/workflows/build.yml"
   workflow_dispatch:
 
 concurrency:
@@ -17,6 +20,7 @@ permissions:
 
 jobs:
   image-minimal:
+    if: github.event_name == 'workflow_dispatch'
     name: Build image-minimal
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -44,4 +48,45 @@ jobs:
         with:
           name: puredarwin-minimal
           path: result/puredarwin-*
+          if-no-files-found: error
+
+  kernel-bcm2837:
+    if: github.event_name == 'pull_request'
+    name: Build BCM2837 release kernel and boot KC
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            accept-flake-config = true
+            extra-substituters = https://hydra.lab004.dev
+            extra-trusted-public-keys = hydra.lab004.dev-1:gPXVaEarmWgIFDuqmpf+9gXetBCC9jxzkZg+CZ8cC+M=
+
+      - name: Build BCM2837 kernel and Kernel Collection
+        run: nix build -L .#legacyPackages.x86_64-linux.kernel.arm64.bcm2837.release .#legacyPackages.x86_64-linux.kc.arm64.bcm2837
+
+      - name: Verify kernel and collection artifacts
+        run: |
+          set -euo pipefail
+          test -s result/System/Library/Kernels/kernel.release.bcm2837
+          test -s result-1/kernel
+          test -s result-1/System/Library/Kernels/kernel.release.bcm2837
+          file result/System/Library/Kernels/kernel.release.bcm2837
+          file result-1/kernel
+
+      - name: Upload BCM2837 boot artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: puredarwin-bcm2837-kernel-collection
+          path: |
+            result/System/Library/Kernels/kernel.release.bcm2837
+            result-1/kernel
+            result-1/System/Library/Kernels/kernel.release.bcm2837
           if-no-files-found: error
