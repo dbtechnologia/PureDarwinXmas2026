@@ -338,6 +338,7 @@ let
     userlandArm32Bcm2835Build
     kextsArm64Build
     splitBaseSystemArm64VirtMinimal
+    splitBaseSystemArm64Bcm2837
     splitBaseSystemArm64VirtMinimalRelease
     splitBaseSystemArm64VirtUserland
     splitBaseSystemArm64Sc8280xp
