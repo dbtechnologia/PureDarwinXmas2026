@@ -354,3 +354,15 @@
 
 /* the desktop environment the session runs, from XDG_CURRENT_DESKTOP */
 "Desktop" = "Desktop";
+
+/* No comment provided by engineer. */
+"VRAM (Dynamic, Max)" = "VRAM (dynamisch, max.)";
+
+/* No comment provided by engineer. */
+"Native Command Queuing" = "Native Command Queuing";
+
+/* No comment provided by engineer. */
+"TRIM Compatibility" = "TRIM-Kompatibilität";
+
+/* No comment provided by engineer. */
+"TRIM Status" = "TRIM-Status";

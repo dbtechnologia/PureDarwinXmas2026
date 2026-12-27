@@ -103,6 +103,18 @@ static BOOL boolProperty(io_registry_entry_t entry, const char *key)
     return v != NULL && CFGetTypeID(v) == CFBooleanGetTypeID() && CFBooleanGetValue(v);
 }
 
+// a text property of the entry or of whatever it sits on, such as the disk below a partition
+static NSString *inheritedString(io_registry_entry_t entry, NSString *key)
+{
+    CFTypeRef v = IORegistryEntrySearchCFProperty(entry, kIOServicePlane, (CFStringRef)key, kCFAllocatorDefault,
+                                                  kIORegistryIterateRecursively | kIORegistryIterateParents);
+
+    if (v == NULL)
+        return nil;
+    [(id)v autorelease];
+    return CFGetTypeID(v) == CFStringGetTypeID() ? (NSString *)v : nil;
+}
+
 // text from a CFString, a NUL-terminated CFData, or UTF-16 data as EFI stores firmware strings
 static NSString *stringProperty(io_registry_entry_t entry, const char *key)
 {
@@ -305,7 +317,8 @@ static NSArray *graphics(void)
 
         if (cls >> 16 != 0x03)
             return nil;
-        return group([model length] > 0 ? model : entryName(d), @[
+
+        NSMutableArray *rows = [NSMutableArray arrayWithArray:@[
             @[ NSLocalizedString(@"Chipset Model", @""), [model length] > 0 ? model : pciClass(cls) ],
             @[ NSLocalizedString(@"Type", @""), @"GPU" ],
             @[ NSLocalizedString(@"Bus", @""), @"PCI" ],
@@ -313,7 +326,13 @@ static NSArray *graphics(void)
             @[ NSLocalizedString(@"Device ID", @""), hex(wordProperty(d, "device-id") & 0xffff, 4) ],
             @[ NSLocalizedString(@"Revision ID", @""), hex(wordProperty(d, "revision-id") & 0xff, 4) ],
             @[ NSLocalizedString(@"Driver", @""), driverFor(d) ],
-        ]);
+        ]];
+        // integrated graphics take main memory as they need it, up to this much
+        uint64_t shared = numberProperty(d, "VRAM,totalMB");
+
+        if (shared > 0)
+            [rows insertObject:@[ NSLocalizedString(@"VRAM (Dynamic, Max)", @""), bytes(shared << 20) ] atIndex:3];
+        return group([model length] > 0 ? model : entryName(d), rows);
     });
 }
 
@@ -397,6 +416,11 @@ static NSArray *storage(void)
             [rows addObject:@[ NSLocalizedString(@"Content", @""), content ]];
         [rows addObject:@[ NSLocalizedString(@"Removable", @""), boolProperty(m, "Removable") ? NSLocalizedString(@"Yes", @"") : NSLocalizedString(@"No", @"") ]];
         [rows addObject:@[ NSLocalizedString(@"Writable", @""), boolProperty(m, "Writable") ? NSLocalizedString(@"Yes", @"") : NSLocalizedString(@"No", @"") ]];
+        if (whole && inheritedString(m, @"NCQ Status") != nil) {
+            [rows addObject:@[ NSLocalizedString(@"Native Command Queuing", @""), inheritedString(m, @"NCQ Status") ]];
+            [rows addObject:@[ NSLocalizedString(@"TRIM Compatibility", @""), inheritedString(m, @"TRIM Support") ?: @"?" ]];
+            [rows addObject:@[ NSLocalizedString(@"TRIM Status", @""), inheritedString(m, @"TRIM Status") ?: @"?" ]];
+        }
         return group(whole ? entryName(m) : [NSString stringWithFormat:@"%@ (%@)", entryName(m), bsd ?: @"?"], rows);
     });
 }
