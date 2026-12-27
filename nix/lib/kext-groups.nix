@@ -65,6 +65,7 @@
   PDEcamPCI = "Platform";
   PDEventFD = "Core";
   PDFBSDaq = "Network";
+  PDFBSDath = "Wireless";
   PDFBSDawg = "Network";
   PDFBSDem = "Network";
   PDFBSDigc = "Network";

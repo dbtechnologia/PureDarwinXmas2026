@@ -1,0 +1,82 @@
+This directory holds a driver ported to the PureDarwin kernel from FreeBSD (or from the
+OpenBSD, NetBSD, Linux or vendor code the file headers name). The driver is the work of
+the people named below. The glue that adapts it to PureDarwin is PureDarwin's own and
+is marked with a PureDarwin copyright line.
+
+Each file carries its own copyright and licence notice, and where it differs from this
+file the file wins. This file keeps the licence text and the holders named in those
+headers together in one place.
+
+Copyright holders named in the file headers:
+  Copyright (c) 2002-2005 Atheros Communications, Inc.
+  Copyright (c) 2002-2005 Sam Leffler, Errno Consulting
+  Copyright (c) 2002-2008 Atheros Communications, Inc.
+  Copyright (c) 2002-2008 Sam Leffler, Errno Consulting
+  Copyright (c) 2002-2009 Atheros Communications, Inc.
+  Copyright (c) 2002-2009 Sam Leffler, Errno Consulting
+  Copyright (c) 2004 Video54 Technologies, Inc.
+  Copyright (c) 2004-2008 Sam Leffler, Errno Consulting
+  Copyright (c) 2005 John Bicket
+  Copyright (c) 2005-2006 Atheros Communications, Inc.
+  Copyright (c) 2005-2011 Atheros Communications, Inc.
+  Copyright (c) 2008 Atheros Communications, Inc.
+  Copyright (c) 2008 Sam Leffler, Errno Consulting
+  Copyright (c) 2008-2009 Atheros Communications Inc.
+  Copyright (c) 2008-2009 Sam Leffler, Errno Consulting
+  Copyright (c) 2008-2010 Atheros Communications Inc.
+  Copyright (c) 2008-2010, Atheros Communications Inc.
+  Copyright (c) 2009 Rui Paulo <rpaulo@FreeBSD.org>
+  Copyright (c) 2010 Atheros Communications Inc.
+  Copyright (c) 2010 Atheros Communications, Inc.
+  Copyright (c) 2010-2011 Adrian Chadd, Xenion Pty Ltd.
+  Copyright (c) 2010-2011 Atheros Communications, Inc.
+  Copyright (c) 2010-2012 Adrian Chadd, Xenion Pty Ltd
+  Copyright (c) 2011 Adrian Chadd, Xenion Pty Ltd
+  Copyright (c) 2011 Adrian Chadd, Xenion Pty Ltd.
+  Copyright (c) 2011 Atheros Communications, Inc.
+  Copyright (c) 2011 Sam Leffler, Errno Consulting
+  Copyright (c) 2012 Adrian Chadd
+  Copyright (c) 2012 Adrian Chadd <adrian@FreeBSD.org>
+  Copyright (c) 2012 Qualcomm Atheros, All Rights Reserved.
+  Copyright (c) 2012, Qualcomm Atheros, Inc.  All rights reserved.
+  Copyright (c) 2013 Adrian Chadd <adrian@FreeBSD.org>
+  Copyright (c) 2014 Qualcomm Atheros, Inc.
+  Copyright (c) 2014 Qualcomm Atheros.
+  Copyright (c) 2015 Adrian Chadd <adrian@FreeBSD.org>
+  Copyright (c) 2016 Adrian Chadd <adrian@FreeBSD.org>
+
+------------------------------------------------------------------------
+ISC
+------------------------------------------------------------------------
+
+Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted, provided that the above copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+------------------------------------------------------------------------
+BSD-2-Clause, with the disclaimer condition the ath files carry
+------------------------------------------------------------------------
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+1. Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer,
+without modification.
+2. Redistributions in binary form must reproduce at minimum a disclaimer
+similar to the "NO WARRANTY" disclaimer below ("Disclaimer") and any
+redistribution must be conditioned upon including a substantially
+similar Disclaimer requirement for further binary redistribution.
+
+NO WARRANTY
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF NONINFRINGEMENT, MERCHANTIBILITY
+AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL
+THE COPYRIGHT HOLDERS OR CONTRIBUTORS BE LIABLE FOR SPECIAL, EXEMPLARY,
+OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER
+IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
+THE POSSIBILITY OF SUCH DAMAGES.

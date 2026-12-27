@@ -1,0 +1,7 @@
+freebsd-src da04cf02c96b97c587580b336fa527392467f689 (main, 2026-10-22)
+https://github.com/freebsd/freebsd-src/tree/da04cf02c96b97c587580b336fa527392467f689/sys/dev/ath
+files: sys/dev/ath without the ar5210, ar5211, ar2316, ar2317, ar5312, ar9130 and ar9300 chips, the ahb attachment, the amrr
+and onoe rate control and the alq tracing
+changed under __PUREDARWIN__: if_ath.c and if_athvar.h, the interrupt cause is read in ../../glue.c.
+if_ath_pci.c has its own pci_device_table, ah_osdep.c no module event handler
+changed: if_ath_lna_div.c and .h, two parameters named ticks and hz, which are macros here

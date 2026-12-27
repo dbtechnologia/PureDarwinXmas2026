@@ -26,6 +26,9 @@ rec {
     kexts-ms9133 = kextBuilds.PDMS9133;
     # the aquantia 10g nics alone, also in the desktop images' aux KC
     kexts-aquantia = kextBuilds.PDFBSDaq;
+    # single drivers, to build without an image
+    kexts-ahci = kextBuilds.RavynAHCIPort;
+    kexts-atheros = kextBuilds.PDFBSDath;
     apple-sdk = appleSdk;
     apple-sdk-xcode = appleSdkXcode;
     cg-screen-demo = cgScreenDemoBuild;

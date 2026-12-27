@@ -134,6 +134,9 @@ in
   # freebsd iwn for the intel 1000 to 6000 series iwlwifi only drives with dvm, aux KC like rtwn
   { name = "PDFBSDiwn.kext"; dir = "PDFBSDiwn"; headers = [ "IO80211Family" "IOPCIFamily" ]; extra = fbsdkpi;
     arches = x86; kc = [ ]; }
+  # freebsd ath for the atheros ar5212 to ar9287 cards, aux KC like rtwn
+  { name = "PDFBSDath.kext"; dir = "PDFBSDath"; headers = [ "IO80211Family" "IOPCIFamily" ]; extra = fbsdkpi;
+    arches = x86; kc = [ ]; }
   # freebsd run for the ralink usb dongles, aux KC like rtwn
   { name = "PDFBSDrun.kext"; dir = "PDFBSDrun"; headers = [ "IO80211Family" "IOPCIFamily" "IOUSBFamily" ]; extra = fbsdkpi;
     arches = x86; kc = [ ]; }
