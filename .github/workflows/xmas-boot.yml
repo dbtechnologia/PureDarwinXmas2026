@@ -1,0 +1,84 @@
+name: Xmas boot test
+
+# Boots the image of a "Xmas desktop build" run in QEMU, from a SATA disk with a Sandy Bridge processor, and
+# keeps the kernel log and pictures of the screen. It shows that the system starts and that the disk driver
+# queues commands. A virtual machine has no Intel graphics and no Atheros card, those need the real laptop.
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Run number of the build, from its address
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  boot:
+    name: Boot in QEMU
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Make room
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+
+      - name: Install QEMU
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends qemu-system-x86 ovmf mtools zstd socat netpbm fdisk
+          sudo chmod 666 /dev/kvm
+
+      - name: Get the image
+        uses: actions/download-artifact@v4
+        with:
+          name: puredarwin-xmas-desktop
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Turn on the serial log in this copy
+        run: |
+          find . -name '*.img.zst' -exec zstd -d --rm --long=31 -o disk.img {} \;
+          start=$(sfdisk -J disk.img | jq '.partitiontable.partitions[] | select(.type | ascii_upcase == "C12A7328-F81F-11D2-BA4B-00A0C93EC93B") | .start' | head -n 1)
+          esp="disk.img@@$((start * 512))"
+          mcopy -n -i "$esp" ::/EFI/BOOT/boot-args.txt args.txt
+          printf '%s serial=3' "$(cat args.txt)" > new.txt
+          mcopy -o -i "$esp" new.txt ::/EFI/BOOT/boot-args.txt
+          cat new.txt
+
+      - name: Boot
+        run: |
+          mkdir -p out
+          cp /usr/share/OVMF/OVMF_VARS_4M.fd vars.fd
+          qemu-system-x86_64 -machine q35,accel=kvm -cpu SandyBridge,vendor=GenuineIntel -smp 4 -m 4096 -vga std \
+            -fw_cfg name=opt/ovmf/X-PciMmio64Mb,string=2048 \
+            -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+            -drive if=pflash,format=raw,unit=1,file=vars.fd \
+            -device ich9-ahci,id=sata -drive if=none,id=system,file=disk.img,format=raw,cache=writeback \
+            -device ide-hd,bus=sata.0,drive=system \
+            -device virtio-net,netdev=net0 -netdev user,id=net0 \
+            -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -device usb-tablet,bus=xhci.0 \
+            -display none -serial file:out/serial.log -monitor unix:mon,server,nowait &
+          for t in 30 60 120 180 240 360 480; do
+            while [ "$SECONDS" -lt "$t" ]; do sleep 1; done
+            echo "screendump shot.ppm" | socat - UNIX-CONNECT:mon > /dev/null || true
+            sleep 2
+            [ -s shot.ppm ] && pnmtopng shot.ppm > "out/screen-$t.png" 2> /dev/null
+          done
+          echo quit | socat - UNIX-CONNECT:mon > /dev/null || true
+          wait || true
+
+      - name: Keep the log and the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-test
+          path: out
+
+      - name: Check the log
+        run: |
+          grep -a 'RavynAHCIPort' out/serial.log | head -n 40
+          tail -n 60 out/serial.log
+          grep -aq 'NCQ On' out/serial.log
+          ! grep -aqE 'Queue error|Queued command timeout|panic\(' out/serial.log
