@@ -238,7 +238,7 @@ let
     kexts = drmGpuKexts;
     kcTools = kc-tools.packages.${system}.default;
     # radeon takes the pre-GCN parts it lists at a higher score than amdgpu's catch-all, amdgpu the rest
-    auxKexts = [ "PDDRM.kext" "PDDRMamdgpu.kext" "PDDRMi915.kext" "PDDRMnouveau.kext" "PDDRMradeon.kext" "PDDRMvirtio.kext" "PDFBSDiwlwifi.kext" "PDFBSDrtw88.kext" "PDFBSDiwn.kext" "PDFBSDrtwn.kext" "PDFBSDrun.kext" "PDFBSDix.kext" "PDFBSDaq.kext" "PDSerialHID.kext"
+    auxKexts = [ "PDDRM.kext" "PDDRMamdgpu.kext" "PDDRMi915.kext" "PDDRMnouveau.kext" "PDDRMradeon.kext" "PDDRMvirtio.kext" "PDFBSDiwlwifi.kext" "PDFBSDrtw88.kext" "PDFBSDiwn.kext" "PDFBSDath.kext" "PDFBSDrtwn.kext" "PDFBSDrun.kext" "PDFBSDix.kext" "PDFBSDaq.kext" "PDSerialHID.kext"
       # the MacroSilicon MS9133 usb display, matched only when one is plugged in
       "PDMS9133.kext" ];
   };
@@ -291,7 +291,9 @@ let
     # every drm firmware family and the command line and build tools no longer fit the wayland-minimal root
     # perl and its library take about 70 MB of that
     rootMB = old.rootMB + 1500;
-    bootArgs = "-v debug=0x210 -nogzalloc_mode keepsyms=1 serial=3 gopconsole=1 -noprogress csr-active-config=0x23 dtrace_kernel_symbol_mode=1 fbsdkpi_debug=1 pdnouveau=1";
+    # no serial=3 or fbsdkpi_debug=1: with a serial argument the compositor logs to /dev/console from its main
+    # thread, and every driver message waits for a port most laptops do not have
+    bootArgs = "-v debug=0x210 -nogzalloc_mode keepsyms=1 gopconsole=1 -noprogress csr-active-config=0x23 dtrace_kernel_symbol_mode=1 pdnouveau=1";
   });
   # the gpu image with the kernel and a shell on the serial port, for the virtio-gpu drm checks
   # with venus on the stock libdrm beside the shim one, picked by VK_ICD_FILENAMES, and vdrmsmoke

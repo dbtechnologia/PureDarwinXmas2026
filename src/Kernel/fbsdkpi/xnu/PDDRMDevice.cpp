@@ -160,6 +160,7 @@ PDFBSD_CLASS::probe(IOService *provider, SInt32 *score)
 
 #ifdef PDDRM_INTEL_STOLEN
 extern "C" void pd_i915_set_stolen(uint64_t base, uint64_t size);
+extern "C" uint64_t max_mem;
 
 // the gpu's stolen memory as the bios set it up, i915 reads it from the resource it gets
 static void
@@ -188,6 +189,14 @@ pd_intel_stolen(IOPCIDevice *pci)
 	PDDRM_LOG(PDDRM_STR(PDFBSD_CLASS) ": stolen memory 0x%llx size 0x%llx (gms 0x%x)\n",
 		base, size, gms);
 	pd_i915_set_stolen(base, size);
+
+	// The stolen part is only the bios's framebuffer. Buffers come from main memory as programs ask for them, up
+	// to what a gpu address space holds: 2 GB on gen6 and gen7, more than the machine has from gen8 on. System
+	// Information shows this limit, nothing is set aside for it.
+	uint64_t limit = max_mem >> 20;
+	if (pci->configRead16(kIOPCIConfigDeviceID) < 0x1000 && limit > 2048)
+		limit = 2048;
+	pci->setProperty("VRAM,totalMB", limit, 32);
 }
 #endif
 
