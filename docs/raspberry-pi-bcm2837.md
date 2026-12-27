@@ -62,13 +62,14 @@ and PWM/DMA audio drivers still require their own XNU 12377 ports and validation
 
 The same BCM2837 kernel target applies to Pi 3B, Pi 3B+ and Pi 2 Model B v1.2.
 It does not apply to Pi 2 v1.0/v1.1 (32-bit BCM2836) or Pi 4 (BCM2711).
+
 ## ARM64 boot loader
 
 The flake also exposes PureDarwin's pinned ARM64 Linux Image loader for the
 BCM2837 platform:
 
 ```sh
-nix build -L .#legacyPackages.pd.arm64.xnu-loader-bcm2837-arm64
+nix build -L .#legacyPackages.pd.arm64.xnu-loader-bcm2837
 ```
 
 The output is `boot/xnu-loader.Image`; it is intended for U-Boot's `booti`
