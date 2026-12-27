@@ -58,6 +58,7 @@ let
     pdvkspinArm64Build pdvktriArm64Build pkgconfArm64Build pkgs protocolBufferBuild puredarwingopArm64Build
     pvrVulkanArm64 pvrVulkanIpdArm64 pythonArm64Build quartzcoreBuild quartzcoreMsmArm64Build riscv64CrossToolchain
     screenshotBuild securityArm64Build settingsBuild sharedMimeInfoBuild splitBaseSystemArm64Sc8280xp
+    splitBaseSystemArm64Bcm2837
     splitBaseSystemArm64VirtMinimal splitBaseSystemArm64VirtMinimalRelease splitBaseSystemArm64VirtUserland
     splitBaseSystemArm64VirtWayland sqliteArm64Build sqliteBuild startupNotificationArm64Build sudoArm64Build
     sun50iDhcpArm64Bundle sun50iGlRootArm64Bundle swayArm64Build swiftRuntimeArm64Build swiftRuntimeBuild
@@ -93,6 +94,13 @@ let
     xnuLoaderRiscv64 = xnu-loader.packages.${system}.kernel-riscv64 or null;
     kcTools = kc-tools.packages.${system}.default;
   };
+  # Raspberry Pi 3 / Pi 2 v1.2: expose the board-specific XNU 12377 kernel
+  # and the matching boot Kernel Collection as regular flake outputs.
+  kcArm64Bcm2837Build = pkgs.callPackage ../pkgs/toolchain/kc-arm64-bcm2837.nix {
+    kcTools = kc-tools.packages.${system}.default;
+    kernel = kernelArm64Bcm2837Build;
+    kexts = kextsArm64Build;
+  };
   # Image contents (see nix/image-contents.nix).
   imageContents = import ../image-contents.nix {
     pd = pd.x86_64;
@@ -103,7 +111,7 @@ let
     mesaDefaultBuild = mesaGpuBuild;
     elftransArm64Build = arm64.pdArm64.elftrans;
     inherit
-      utilityAppBuilds nixPortPackages darwinCrossToolchain exoBuild llvmCrossBuild mesaVenusWaylandBuild garconBuild imageExtraPackagesArm64 imageExtraPackagesArm64Nox imageExtraPackagesArm64Configd imageExtraPackagesArm64Sc8280xp imageExtraPackagesArm64VirtFull sudoArm64Build iographicsBuild asmjitTestArm64Build elftransX86Arm64Build pdpolyglotArm64Build isDarwin kc-tools kernelArm64Build kernelArm64VirtBuild kernelArm64VirtDebugBuild kernelArm64VirtAmpBuild kernelArm64T8010Build kernelArm64T8010DebugBuild kernelArm64S8000Build kernelArm64S8000DebugBuild kernelArm64T8103Build kernelArm64T8103DebugBuild kernelArm64Bcm2837Build kernelArm64Bcm2837DebugBuild kernelArm64Sun50iBuild kernelArm64Sun50iDebugBuild kernelArm64Sc8280xpBuild kernelArm64Sc8280xpDebugBuild kernelArm64Sdm670Build kernelArm64X1e80100DebugBuild kernelArm64Virt4kDebugBuild compilerRtArmv6Build kernelBuild kernelDebugBuild kernelDsymBuild kernelSource kextsArm64Build drmMsmArm64Build a690GlArm64Bundle a690VkArm64Bundle vulkanCtsArm64Build a690CtsArm64Bundle argonMsmArm64Bundle argonDesktopMsmArm64Bundle argonDesktopSc8280xpArm64Packages drmPanfrostArm64Build kextsBuild drmNouveauArm64Build nouveauFirmwareGm20b tegra210XusbFirmware tx1GlRootArm64Bundle tx1DesktopArm64Bundle pdadbdArm64Build lib libiconvArm64Build libxfce4uiBuild libxfce4utilBuild libxfce4windowingBuild migcomDarwinBuild mkPureDarwinBuild clangCrossBuild dsymutilBuild kcToolsGuestBuild nativeLd pkgs splitBaseSystemArm64VirtMinimal splitBaseSystemArm64VirtMinimalRelease splitBaseSystemArm64Sc8280xp splitBaseSystemArm64VirtUserland splitBaseSystemArm64VirtWayland system fastfetchNoGLArm64Build foundationArm64Build vmprobeArm64Build panfrostprobeArm64Build sun50iGlRootArm64Bundle sun50iDhcpArm64Bundle toyboxArm64Build thunarBuild xfce4AppfinderBuild xfce4PanelBuild xfce4SessionBuild xfce4SettingsBuild xfce4TerminalBuild xfconfBuild xfdesktopBuild xfwm4Build xnu-loader xnuHeadersBuild xnuHeadersArm64Build xxdBuild zshArm64Build;
+      utilityAppBuilds nixPortPackages darwinCrossToolchain exoBuild llvmCrossBuild mesaVenusWaylandBuild garconBuild imageExtraPackagesArm64 imageExtraPackagesArm64Nox imageExtraPackagesArm64Configd imageExtraPackagesArm64Sc8280xp imageExtraPackagesArm64VirtFull sudoArm64Build iographicsBuild asmjitTestArm64Build elftransX86Arm64Build pdpolyglotArm64Build isDarwin kc-tools kernelArm64Build kernelArm64VirtBuild kernelArm64VirtDebugBuild kernelArm64VirtAmpBuild kernelArm64T8010Build kernelArm64T8010DebugBuild kernelArm64S8000Build kernelArm64S8000DebugBuild kernelArm64T8103Build kernelArm64T8103DebugBuild kernelArm64Bcm2837Build kernelArm64Bcm2837DebugBuild kernelArm64Sun50iBuild kernelArm64Sun50iDebugBuild kernelArm64Sc8280xpBuild kernelArm64Sc8280xpDebugBuild kernelArm64Sdm670Build kernelArm64X1e80100DebugBuild kernelArm64Virt4kDebugBuild compilerRtArmv6Build kernelBuild kernelDebugBuild kernelDsymBuild kernelSource kextsArm64Build drmMsmArm64Build a690GlArm64Bundle a690VkArm64Bundle vulkanCtsArm64Build a690CtsArm64Bundle argonMsmArm64Bundle argonDesktopMsmArm64Bundle argonDesktopSc8280xpArm64Packages drmPanfrostArm64Build kextsBuild drmNouveauArm64Build nouveauFirmwareGm20b tegra210XusbFirmware tx1GlRootArm64Bundle tx1DesktopArm64Bundle pdadbdArm64Build lib libiconvArm64Build libxfce4uiBuild libxfce4utilBuild libxfce4windowingBuild migcomDarwinBuild mkPureDarwinBuild clangCrossBuild dsymutilBuild kcToolsGuestBuild nativeLd pkgs splitBaseSystemArm64Bcm2837 splitBaseSystemArm64VirtMinimal splitBaseSystemArm64VirtMinimalRelease splitBaseSystemArm64Sc8280xp splitBaseSystemArm64VirtUserland splitBaseSystemArm64VirtWayland system fastfetchNoGLArm64Build foundationArm64Build vmprobeArm64Build panfrostprobeArm64Build sun50iGlRootArm64Bundle sun50iDhcpArm64Bundle toyboxArm64Build thunarBuild xfce4AppfinderBuild xfce4PanelBuild xfce4SessionBuild xfce4SettingsBuild xfce4TerminalBuild xfconfBuild xfdesktopBuild xfwm4Build xnu-loader xnuHeadersBuild xnuHeadersArm64Build xxdBuild zshArm64Build;
   };
   inherit (imageContents)
     fullBuild
@@ -117,6 +125,11 @@ let
     ;
   # Investigative builds, not image contents.
   probePackages = {
+    # Raspberry Pi 3B/3B+ and Pi 2 Model B v1.2 share the BCM2837 target.
+    kernel-arm64-bcm2837 = kernelArm64Bcm2837Build;
+    kc-arm64-bcm2837 = kcArm64Bcm2837Build;
+    # PureDarwin's pinned ARM64 booti loader, built for bcm2837.
+    xnu-loader-bcm2837-arm64 = xnu-loader.packages.${system}.kernel-arm64;
     # Cross toolchain, exposed so out-of-tree flakes (e.g. checkm8-tools'
     # PongoOS build) can link Mach-O with the real cctools ld64.
     arm64-cross-toolchain = arm64CrossToolchain;

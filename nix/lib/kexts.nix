@@ -175,6 +175,8 @@ in
     arches = [ "riscv64" ]; }
   { name = "PDTegraSDMMC.kext"; dir = "PDTegraSDMMC"; headers = [ "IOStorageFamily" ]; arches = arm; }
   { name = "PDSun50iSD.kext"; dir = "PDSun50iSD"; headers = [ "IOStorageFamily" ]; arches = arm; }
+  # BCM2837 Arasan SDHCI + VideoCore mailbox; only the Pi boot KC includes it.
+  { name = "PDRaspberryPiSD.kext"; dir = "PDRaspberryPiSD"; headers = [ "IOStorageFamily" ]; arches = arm; kc = [ ]; }
   # freebsd if_awg on the sun50i emac, the fbsdkpi layer linked in, in the sun50i collection only
   { name = "PDFBSDawg.kext"; dir = "PDFBSDawg"; headers = [ "IONetworkingFamily" "IOPCIFamily" ]; extra = fbsdkpi;
     arches = arm; kc = [ ]; }

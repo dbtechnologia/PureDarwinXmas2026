@@ -2253,7 +2253,7 @@ EOF
       "RavynHDAudio.kext" "PDE1000.kext"
       "PDFBSDem.kext" "PDFBSDigc.kext" "PDFBSDrge.kext" "PDFBSDre.kext" "PDFBSDawg.kext"
       "IO80211Family.kext" "PDQwx.kext"
-      "PDTegraSDMMC.kext" "PDSun50iSD.kext"
+      "PDTegraSDMMC.kext" "PDSun50iSD.kext" "PDRaspberryPiSD.kext"
       "PDI2CFamily.kext" "PDQcomTLMM.kext" "PDQcomGeniI2C.kext" "PDGadgetFamily.kext" "PDQcomUSB.kext" "PDTegraUSB.kext" "PDI2CHID.kext"
       "PDQcomSDHCI.kext" "PDUZ801LED.kext" "PDAdreno.kext" "PDQcomWCNSS.kext" "PDFBSDwcn36xx.kext" "PDQcomIris.kext"
       "PDQcomSCM.kext" "PDQcomSMEM.kext" "PDQcomPAS.kext" "PDQcomGlink.kext" "PDQcomQRTR.kext" "PDQcomBattMgr.kext" "PDQcomSCMI.kext" "PDQcomTsens.kext" "PDQcomSPMI.kext" "PDQcomUCSI.kext"
@@ -2267,6 +2267,7 @@ EOF
     installKexts = true;
     installKextNames = [
       "PDStubAppleMobileFileIntegrity.kext" "PDStubAppleImage4.kext" "PDStubImage4.kext" "PDStubAppleFirmwareUpdateKext.kext" "PDStubAppleS5L8960XWatchDogTimer.kext"
+      "PDRaspberryPiSD.kext"
       "PDTegraSDMMC.kext" "PDSun50iSD.kext"
       "PDI2CFamily.kext" "PDQcomTLMM.kext" "PDQcomGeniI2C.kext" "PDGadgetFamily.kext" "PDQcomUSB.kext" "PDTegraUSB.kext" "PDI2CHID.kext"
       "PDQcomSDHCI.kext" "PDUZ801LED.kext" "PDAdreno.kext" "PDQcomWCNSS.kext" "PDFBSDwcn36xx.kext" "PDQcomIris.kext"
@@ -2382,6 +2383,13 @@ EOF
   splitBaseSystemArm64VirtMinimal = mkSplitBaseSystemArm64Minimal {
     name = "puredarwin-basesystem-arm64-virt-minimal-0.1";
     kernel = kernelArm64VirtDebugBuild;
+  };
+
+  # The BCM2837 image must carry the same release kernel that its boot KC
+  # contains. Reusing the VIRT debug base here produces a mismatched root.
+  splitBaseSystemArm64Bcm2837 = mkSplitBaseSystemArm64Minimal {
+    name = "puredarwin-basesystem-arm64-bcm2837-0.1";
+    kernel = kernelArm64Bcm2837Build;
   };
 
   # the x13s boots the kernel in its sc8280xp kc, so the root carries that one, not virt-debug
@@ -2883,6 +2891,7 @@ in
     userlandArm32Bcm2835Build
     kextsArm64Build
     splitBaseSystemArm64VirtMinimal
+    splitBaseSystemArm64Bcm2837
     splitBaseSystemArm64VirtMinimalRelease
     splitBaseSystemArm64VirtUserland
     splitBaseSystemArm64Sc8280xp
