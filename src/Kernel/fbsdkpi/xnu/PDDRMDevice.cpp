@@ -160,7 +160,6 @@ PDFBSD_CLASS::probe(IOService *provider, SInt32 *score)
 
 #ifdef PDDRM_INTEL_STOLEN
 extern "C" void pd_i915_set_stolen(uint64_t base, uint64_t size);
-extern "C" uint64_t max_mem;
 
 // the gpu's stolen memory as the bios set it up, i915 reads it from the resource it gets
 static void
