@@ -24,6 +24,7 @@
 
 #include <IOKit/IOLib.h>
 #include <IOKit/storage/IOMedia.h>
+#include <libkern/OSByteOrder.h>
 #include <machine/machine_routines.h>
 #include <pexpert/pexpert.h>
 #include "RavynAHCIPort.h"
@@ -33,6 +34,8 @@
 OSDefineMetaClassAndStructors(RavynAHCIPort, IOService);
 
 static bool gAHCIDebug = false;
+static int  gAHCIQueue = 1;     /* boot-arg ahci_ncq=0: one command at a time on every disk */
+static int  gAHCITrim  = 0;     /* boot-arg ahci_trim=1: TRIM on the disks that can take it */
 
 static inline void
 ahciSpinMicros(uint32_t usecs)
@@ -291,6 +294,8 @@ RavynAHCIPort::probe(IOService *provider, SInt32 *score)
 bool RavynAHCIPort::start(IOService *provider)
 {
     PE_parse_boot_argn("ahci_debug", &gAHCIDebug, sizeof(gAHCIDebug));
+    PE_parse_boot_argn("ahci_ncq", &gAHCIQueue, sizeof(gAHCIQueue));
+    PE_parse_boot_argn("ahci_trim", &gAHCITrim, sizeof(gAHCITrim));
     AHCI_Debug("start provider=%p", provider);
     fProvider = OSDynamicCast(IOPCIDevice, provider);
     if (!fProvider || !super::start(provider)) return false;
@@ -471,6 +476,14 @@ bool RavynAHCIPort::start(IOService *provider)
         }
 
         portState.probing = false;
+        /* allocates like IDENTIFY does, so interrupts have to be on */
+        interruptState = ml_set_interrupts_enabled(TRUE);
+        setupQueue(portState, identifyData);
+        ml_set_interrupts_enabled(interruptState);
+        setupTrim(portState, identifyData);
+        AHCI_Log("disk%d %s: NCQ %s (depth %u), TRIM %s, %s", p, portState.model, portState.ncqStatus,
+                 portState.ncqDepth, portState.trimSupport, portState.trimStatus);
+
         RavynAHCIDisk *diskNub = new RavynAHCIDisk();
         if (!diskNub) {
             AHCI_Log("Failed to allocate disk nub for port %d", p);
@@ -608,6 +621,13 @@ RavynAHCIPort::freePortMemory(PortState &portState)
     }
     portState.memVirt = NULL;
     portState.memPhys = 0;
+    portState.ncq = false;
+    if (portState.ncqMem) {
+        portState.ncqMem->release();
+        portState.ncqMem = NULL;
+    }
+    portState.ncqVirt = NULL;
+    portState.ncqPhys = 0;
 }
 
 bool
@@ -890,7 +910,8 @@ RavynAHCIPort::issueCommand(PortState &portState,
                             uint32_t     byteCount,
                             bool       write,
                             const AHCIPhysRegionDesc *sg,
-                            uint32_t     nsg)
+                            uint32_t     nsg,
+                            uint8_t      features)
 {
     /*
      * byteCount == 0 is a non-data command (FLUSH CACHE EXT and friends): it
@@ -916,6 +937,12 @@ RavynAHCIPort::issueCommand(PortState &portState,
         IOLockSleep(fCommandLock, &fCommandBusy, THREAD_UNINT);
     fCommandBusy = true;
 
+    /* The disk aborts everything when a plain command meets queued ones: hold new ones back and let the
+     * queue run empty first. */
+    portState.exclusive = true;
+    while (portState.ncqBusy || portState.ncqRecovering)
+        IOLockSleep(fCommandLock, &portState.ncqBusy, THREAD_UNINT);
+
     /*
      * Reads and writes can be repeated. A flush can not: after an error the disk may drop the sector it could not
      * write, and the next flush succeeds. While start() probes, a dead disk must not cost minutes.
@@ -925,12 +952,15 @@ RavynAHCIPort::issueCommand(PortState &portState,
     clock_interval_to_deadline(AHCI_RETRY_LIMIT_MS, kMillisecondScale, &lastTry);
     bool done = false, again = true;
     for (uint32_t i = 1; !done && again && i <= tries && (i == 1 || mach_absolute_time() < lastTry); i++) {
-        done = runCommand(portState, ataCommand, lba, sectorCount, buffer, byteCount, write, sg, nsg, &again);
+        done = runCommand(portState, ataCommand, lba, sectorCount, buffer, byteCount, write, sg, nsg,
+                          features, &again);
         if (!done)
             AHCI_Log("Command 0x%02x lba=%llu try %u of %u failed port=%u", ataCommand,
                      (unsigned long long)lba, i, tries, portState.port);
     }
 
+    portState.exclusive = false;
+    IOLockWakeup(fCommandLock, &portState.ncqBusy, false);
     fCommandBusy = false;
     IOLockWakeup(fCommandLock, &fCommandBusy, false);
     IOLockUnlock(fCommandLock);
@@ -948,6 +978,7 @@ RavynAHCIPort::runCommand(PortState &portState,
                           bool       write,
                           const AHCIPhysRegionDesc *sg,
                           uint32_t     nsg,
+                          uint8_t      features,
                           bool     * again)
 {
     const bool nonData = (byteCount == 0);
@@ -1006,7 +1037,7 @@ RavynAHCIPort::runCommand(PortState &portState,
     cfis->pmport_c  = FIS_H2D_C;
     cfis->command   = ataCommand;
     cfis->device    = ATA_DEV_LBA;
-    cfis->featurel  = 0;
+    cfis->featurel  = features;
     cfis->featureh  = 0;
 
     cfis->lba0 = (uint8_t)(lba >> 0);
@@ -1275,17 +1306,13 @@ RavynAHCIPort::buildSG(IOMemoryDescriptor *buffer, uint64_t offset, uint32_t byt
  * the 16 KiB bounce area instead.
  */
 IOReturn
-RavynAHCIPort::doTransfer(uint32_t               portIndex,
-                          uint64_t               lba,
-                          uint32_t               sectors,
-                          IOMemoryDescriptor   * buffer,
-                          uint64_t               bufOff,
-                          bool                   write)
+RavynAHCIPort::doTransferSingle(PortState            & portState,
+                                uint64_t               lba,
+                                uint32_t               sectors,
+                                IOMemoryDescriptor   * buffer,
+                                uint64_t               bufOff,
+                                bool                   write)
 {
-    if (portIndex >= 32 || !fPorts[portIndex].valid)
-        return kIOReturnNoDevice;
-
-    PortState &portState = fPorts[portIndex];
     const uint8_t  cmd          = write ? ATA_CMD_WRITE_DMA_EX : ATA_CMD_READ_DMA_EX;
     const uint32_t bounceSectors = (kPortMemBytes - kPortDMAOffset) / 512u;
     AHCIPhysRegionDesc sg[AHCI_MAX_PRDS];
@@ -1340,6 +1367,423 @@ RavynAHCIPort::doTransfer(uint32_t               portIndex,
     if (bounce)
         IOFree(bounce, bounceSectors * 512u);
     return ret;
+}
+
+/*
+ * Native Command Queuing (SATA 3.x section 13.6, AHCI 1.3.1 section 5.6.4): the disk takes several reads and
+ * writes at once and orders them itself. A request holds a slot from takeSlotLocked() to dropSlotLocked(). The
+ * disk clears the slot's PxSACT bit when the command is done.
+ *
+ * Any error stops the whole queue. The commands in it are then marked failed, the port is reset and every
+ * request repeats its own through issueCommand(), which finds the sector that is really bad.
+ */
+void
+RavynAHCIPort::setupQueue(PortState &portState, const uint16_t *id)
+{
+    const uint32_t cap     = hbaRead32(AHCI_CAP);
+    const uint16_t sataCap = id[IDENTIFY_SATA_CAP];
+    uint32_t       depth   = (id[IDENTIFY_QUEUE_DEPTH] & 0x1f) + 1;
+
+    if (depth > AHCI_CAP_NCS(cap) + 1)
+        depth = AHCI_CAP_NCS(cap) + 1;
+    if (depth > AHCI_NCQ_MAX_DEPTH)
+        depth = AHCI_NCQ_MAX_DEPTH;
+
+    if (!gAHCIQueue)
+        portState.ncqStatus = "Off (ahci_ncq=0)";
+    else if (!(cap & AHCI_CAP_SNCQ))
+        portState.ncqStatus = "Not supported by the controller";
+    else if (sataCap == 0xFFFF || !(sataCap & (1U << 8)) || !portState.lba48 || depth < 2)
+        portState.ncqStatus = "Not supported by the disk";
+    else if (!fInterruptsEnabled)
+        /* without the interrupt a waiting request never gives up the lock, so nothing could queue */
+        portState.ncqStatus = "Off (no controller interrupt)";
+    else {
+        portState.ncqMem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+            kernel_task, kIOMemoryPhysicallyContiguous | kIODirectionInOut, depth * AHCI_CMD_TABLE_SIZE,
+            fS64A ? 0xFFFFFFFFFFFFFFFFULL : 0x00000000FFFFF000ULL);
+        if (!portState.ncqMem) {
+            portState.ncqStatus = "Off (out of memory)";
+            return;
+        }
+        portState.ncqVirt   = (volatile uint8_t *)portState.ncqMem->getBytesNoCopy();
+        portState.ncqPhys   = portState.ncqMem->getPhysicalAddress();
+        bzero((void *)portState.ncqVirt, depth * AHCI_CMD_TABLE_SIZE);
+        portState.ncqDepth  = depth;
+        portState.ncqMask   = (1U << depth) - 1;
+        portState.ncqStatus = "On";
+        portState.ncq       = true;
+    }
+}
+
+/* A free slot, or -1: none is free and wait is false, or the disk no longer queues. */
+int
+RavynAHCIPort::takeSlotLocked(PortState &portState, bool wait)
+{
+    while (portState.ncq) {
+        uint32_t open = portState.ncqMask & ~portState.ncqBusy;
+        if (open && !portState.exclusive && !portState.ncqRecovering) {
+            int slot = __builtin_ctz(open);
+            portState.ncqBusy |= 1U << slot;
+            return slot;
+        }
+        if (!wait)
+            break;
+        IOLockSleep(fCommandLock, &portState.ncqBusy, THREAD_UNINT);
+    }
+    return -1;
+}
+
+void
+RavynAHCIPort::dropSlotLocked(PortState &portState, int slot)
+{
+    const uint32_t bit = 1U << slot;
+    portState.ncqDone   &= ~bit;
+    portState.ncqFailed &= ~bit;
+    portState.ncqBusy   &= ~bit;
+    IOLockWakeup(fCommandLock, &portState.ncqBusy, false);
+}
+
+bool
+RavynAHCIPort::issueQueuedLocked(PortState &portState, int slot, uint64_t lba, uint32_t sectors, bool write,
+                                 const AHCIPhysRegionDesc *sg, uint32_t nsg)
+{
+    const uint32_t bit       = 1U << slot;
+    const uint32_t tableOff  = (uint32_t)slot * AHCI_CMD_TABLE_SIZE;
+    const uint64_t tablePhys = (uint64_t)portState.ncqPhys + tableOff;
+    volatile AHCICmdHeader *hdr = (volatile AHCICmdHeader *)(portState.memVirt + kPortCLBOffset) + slot;
+    volatile uint8_t *table = portState.ncqVirt + tableOff;
+    volatile AHCIPhysRegionDesc *prd = (volatile AHCIPhysRegionDesc *)(table + AHCI_CMD_TABLE_PRDT_OFFSET);
+    volatile AHCIFIS_H2D *cfis = (volatile AHCIFIS_H2D *)table;
+
+    /* the engine is off when the last reset did not bring the disk back, issueCommand() deals with that */
+    if (portState.ncqRecovering || !(portRead32(portState.port, PORT_CMD) & PORT_CMD_ST))
+        return false;
+
+    if (portState.ncqIssued == 0) {
+        portWrite32(portState.port, PORT_IS,   0xFFFFFFFFU);
+        portWrite32(portState.port, PORT_SERR, 0xFFFFFFFFU);
+        fPortErrors[portState.port] = 0;
+    }
+
+    bzero((void *)hdr, sizeof(AHCICmdHeader));
+    bzero((void *)table, AHCI_CMD_TABLE_PRDT_OFFSET);
+    hdr->cfl_flags = CMD_HDR_CFL(sizeof(AHCIFIS_H2D) / sizeof(uint32_t)) | (write ? CMD_HDR_WRITE : 0);
+    hdr->prdtl     = nsg;
+    hdr->ctba      = (uint32_t)tablePhys;
+    hdr->ctbau     = (uint32_t)(tablePhys >> 32);
+    for (uint32_t i = 0; i < nsg; i++) {
+        prd[i].dba  = sg[i].dba;
+        prd[i].dbau = sg[i].dbau;
+        prd[i].rsvd = 0;
+        prd[i].dbc  = sg[i].dbc;
+    }
+
+    /* the sector count goes in the features field, the count field has the tag in bits 7:3 */
+    cfis->type     = FIS_TYPE_H2D;
+    cfis->pmport_c = FIS_H2D_C;
+    cfis->command  = write ? ATA_CMD_WRITE_FPDMA : ATA_CMD_READ_FPDMA;
+    cfis->device   = ATA_DEV_LBA;
+    cfis->featurel = (uint8_t)sectors;
+    cfis->featureh = (uint8_t)(sectors >> 8);
+    cfis->countl   = (uint8_t)(slot << 3);
+    cfis->lba0     = (uint8_t)(lba >> 0);
+    cfis->lba1     = (uint8_t)(lba >> 8);
+    cfis->lba2     = (uint8_t)(lba >> 16);
+    cfis->lba3     = (uint8_t)(lba >> 24);
+    cfis->lba4     = (uint8_t)(lba >> 32);
+    cfis->lba5     = (uint8_t)(lba >> 40);
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);     /* the table before the doorbell */
+
+    portState.ncqIssued |= bit;
+    portWrite32(portState.port, PORT_SACT, bit);
+    portWrite32(portState.port, PORT_CI, bit);
+    return true;
+}
+
+/* Sort out what the disk has finished. Only bits that software wrote are looked at, a reset clears the rest. */
+void
+RavynAHCIPort::reapQueueLocked(PortState &portState)
+{
+    if (portState.ncqRecovering || portState.ncqIssued == 0)
+        return;
+
+    /* PxSACT first: a command on its way to the disk leaves PxCI before its PxSACT bit goes */
+    uint32_t active = portRead32(portState.port, PORT_SACT);
+    active |= portRead32(portState.port, PORT_CI);
+    uint32_t is = portRead32(portState.port, PORT_IS) | fPortErrors[portState.port];
+
+    uint32_t done = portState.ncqIssued & ~active;
+    portState.ncqIssued &= ~done;
+    portState.ncqDone   |= done;
+
+    if (is & PORT_IS_FATAL) {
+        AHCI_Log("Queue error port=%u IS=%08x TFD=%08x SERR=%08x active=%08x", portState.port, is,
+                 portRead32(portState.port, PORT_TFD), portRead32(portState.port, PORT_SERR), active);
+        failQueueLocked(portState);
+    }
+}
+
+void
+RavynAHCIPort::failQueueLocked(PortState &portState)
+{
+    portState.ncqFailed    |= portState.ncqIssued;
+    portState.ncqIssued     = 0;
+    portState.ncqRecovering = true;     /* the reset below lets go of the lock while it waits */
+    if (++portState.ncqErrors >= AHCI_NCQ_MAX_ERRORS && portState.ncq) {
+        AHCI_Log("disk%u: %u queue errors, NCQ is off for this disk", portState.port, portState.ncqErrors);
+        portState.ncq        = false;
+        portState.ncqStatus  = "Off (too many queue errors)";
+        portState.ncqDropped = true;
+    }
+    recoverWedgedPort(portState);
+    fPortErrors[portState.port] = 0;
+    portState.ncqRecovering = false;
+    IOLockWakeup(fCommandLock, &fWaitChannel, false);
+    IOLockWakeup(fCommandLock, &portState.ncqBusy, false);
+}
+
+/* Until the disk has finished the slot's command, false when it failed. The slot still belongs to the caller. */
+bool
+RavynAHCIPort::waitQueuedLocked(PortState &portState, int slot)
+{
+    const uint32_t bit = 1U << slot;
+    uint64_t giveUp;
+
+    clock_interval_to_deadline(AHCI_COMMAND_TIMEOUT_MS, kMillisecondScale, &giveUp);
+    for (bool first = true;; first = false) {
+        reapQueueLocked(portState);
+        if (portState.ncqDone & bit)
+            return true;
+        if (portState.ncqFailed & bit)
+            return false;
+
+        /* alone in the queue: a fast SSD is done before a sleep would pay */
+        if (first && portState.ncqIssued == bit) {
+            for (uint32_t s = 0; s < 10 && (portRead32(portState.port, PORT_SACT) & bit); s++)
+                ahciSpinMicros(2);
+            if (!(portRead32(portState.port, PORT_SACT) & bit))
+                continue;
+        }
+
+        if (mach_absolute_time() >= giveUp && !portState.ncqRecovering) {
+            AHCI_Log("Queued command timeout port=%u slot=%d CI=%08x SACT=%08x IS=%08x TFD=%08x", portState.port,
+                     slot, portRead32(portState.port, PORT_CI), portRead32(portState.port, PORT_SACT),
+                     portRead32(portState.port, PORT_IS), portRead32(portState.port, PORT_TFD));
+            failQueueLocked(portState);
+            continue;
+        }
+        pauseLocked();
+    }
+}
+
+/*
+ * A request goes out as up to AHCI_NCQ_WINDOW queued commands of 128 KiB. It only sleeps for a slot while it
+ * holds none, two requests that each wait for the other's slots would never end.
+ */
+IOReturn
+RavynAHCIPort::doTransfer(uint32_t               portIndex,
+                          uint64_t               lba,
+                          uint32_t               sectors,
+                          IOMemoryDescriptor   * buffer,
+                          uint64_t               bufOff,
+                          bool                   write)
+{
+    if (portIndex >= 32 || !fPorts[portIndex].valid)
+        return kIOReturnNoDevice;
+
+    PortState &portState = fPorts[portIndex];
+    if (!portState.ncq)
+        return doTransferSingle(portState, lba, sectors, buffer, bufOff, write);
+
+    AHCIPhysRegionDesc sg[AHCI_MAX_PRDS];
+    QueuedChunk window[AHCI_NCQ_WINDOW];
+    QueuedChunk redo[AHCI_NCQ_WINDOW];
+    uint32_t head = 0, inQueue = 0, redos = 0;
+    uint32_t remaining = sectors;
+    uint64_t curLBA = lba, curOff = bufOff;
+    IOReturn ret = kIOReturnSuccess;
+
+    while (ret == kIOReturnSuccess && (remaining > 0 || inQueue > 0 || redos > 0)) {
+        /* fill the window */
+        bool single = false;
+        while (remaining > 0 && inQueue < AHCI_NCQ_WINDOW && redos == 0) {
+            uint32_t nsg = 0;
+            uint32_t want = remaining * 512u;
+            if (remaining > AHCI_SG_MAX_BYTES / 512u)
+                want = AHCI_SG_MAX_BYTES;
+
+            uint32_t bytes = buildSG(buffer, curOff, want, sg, &nsg);
+            if (bytes == 0) {
+                single = true;      /* needs the bounce area */
+                break;
+            }
+            IOLockLock(fCommandLock);
+            int slot = takeSlotLocked(portState, inQueue == 0);
+            if (slot >= 0 && !issueQueuedLocked(portState, slot, curLBA, bytes / 512u, write, sg, nsg)) {
+                dropSlotLocked(portState, slot);
+                slot = -1;
+            }
+            IOLockUnlock(fCommandLock);
+            if (slot < 0) {
+                single = (inQueue == 0);
+                break;
+            }
+            QueuedChunk &chunk = window[(head + inQueue) % AHCI_NCQ_WINDOW];
+            chunk.slot   = slot;
+            chunk.lba    = curLBA;
+            chunk.offset = curOff;
+            chunk.bytes  = bytes;
+            inQueue++;
+            curLBA    += bytes / 512u;
+            curOff    += bytes;
+            remaining -= bytes / 512u;
+        }
+
+        /* take the oldest one back */
+        if (inQueue > 0) {
+            QueuedChunk &chunk = window[head];
+            IOLockLock(fCommandLock);
+            bool good = waitQueuedLocked(portState, chunk.slot);
+            dropSlotLocked(portState, chunk.slot);
+            IOLockUnlock(fCommandLock);
+            if (!good)
+                redo[redos++] = chunk;
+            head = (head + 1) % AHCI_NCQ_WINDOW;
+            inQueue--;
+            continue;
+        }
+
+        /* the queue holds nothing of this request now, so a plain command can wait for it to run empty */
+        for (uint32_t i = 0; i < redos && ret == kIOReturnSuccess; i++)
+            ret = doTransferSingle(portState, redo[i].lba, redo[i].bytes / 512u, buffer, redo[i].offset, write);
+        redos = 0;
+        if (single && ret == kIOReturnSuccess) {
+            uint32_t some = remaining > AHCI_SG_MAX_BYTES / 512u ? AHCI_SG_MAX_BYTES / 512u : remaining;
+            ret = doTransferSingle(portState, curLBA, some, buffer, curOff, write);
+            curLBA    += some;
+            curOff    += some * 512u;
+            remaining -= some;
+        }
+    }
+
+    if (portState.ncqDropped) {
+        portState.ncqDropped = false;
+        if (fDiskNubs[portIndex])
+            fDiskNubs[portIndex]->publishStatus();
+    }
+    return ret;
+}
+
+/*
+ * TRIM is off unless ahci_trim=1, and stays off on a disk that cannot take it whatever the boot-arg says: no
+ * DATA SET MANAGEMENT in IDENTIFY, or a disk that turns.
+ */
+void
+RavynAHCIPort::setupTrim(PortState &portState, const uint16_t *id)
+{
+    const uint16_t dsm  = id[IDENTIFY_DSM];
+    const uint16_t more = id[IDENTIFY_ADDITIONAL];
+
+    portState.rotation = id[IDENTIFY_ROTATION];
+    if (portState.rotation >= 0x0401 && portState.rotation <= 0xFFFE) {
+        portState.trimSupport = "Not compatible (hard disk)";
+    } else if (dsm == 0xFFFF || !(dsm & 1) || !portState.lba48) {
+        portState.trimSupport = "Not compatible (the disk does not offer TRIM)";
+    } else {
+        portState.trimCapable = true;
+        if ((more & (1U << 14)) && (more & (1U << 5)))
+            portState.trimSupport = "Compatible (trimmed sectors read as zeros)";
+        else if (more & (1U << 14))
+            portState.trimSupport = "Compatible (trimmed sectors read the same every time)";
+        else
+            portState.trimSupport = "Compatible (trimmed sectors read as anything)";
+    }
+    portState.trimOn     = portState.trimCapable && gAHCITrim;
+    portState.trimStatus = !portState.trimCapable ? "Blocked" : portState.trimOn ? "On" : "Off";
+}
+
+IOReturn
+RavynAHCIPort::doTrim(uint32_t portIndex, IOBlockStorageDeviceExtent *extents, uint32_t count)
+{
+    if (portIndex >= 32 || !fPorts[portIndex].valid)
+        return kIOReturnNoDevice;
+
+    PortState &portState = fPorts[portIndex];
+    if (!portState.trimOn)
+        return kIOReturnUnsupported;
+
+    /* check them all before the first one is gone */
+    for (uint32_t i = 0; i < count; i++) {
+        if (extents[i].blockStart >= portState.sectorCount ||
+            extents[i].blockCount > portState.sectorCount - extents[i].blockStart)
+            return kIOReturnBadArgument;
+    }
+
+    uint64_t *ranges = (uint64_t *)IOMalloc(512);
+    if (!ranges)
+        return kIOReturnNoMemory;
+
+    IOReturn ret = kIOReturnSuccess;
+    uint32_t used = 0;
+    bzero(ranges, 512);
+    for (uint32_t i = 0; i < count && ret == kIOReturnSuccess; i++) {
+        uint64_t lba = extents[i].blockStart, left = extents[i].blockCount;
+        while (left > 0 && ret == kIOReturnSuccess) {
+            uint64_t n = left > AHCI_TRIM_RANGE_MAX ? AHCI_TRIM_RANGE_MAX : left;
+            /* ACS-3 section 7.5.3: LBA in bits 47:0, sector count in bits 63:48 */
+            ranges[used++] = OSSwapHostToLittleInt64((lba & 0xFFFFFFFFFFFFULL) | (n << 48));
+            lba  += n;
+            left -= n;
+            if (used == AHCI_TRIM_RANGES) {
+                if (!issueCommand(portState, ATA_CMD_DSM, 0, 1, ranges, 512, true, NULL, 0, ATA_DSM_TRIM))
+                    ret = kIOReturnIOError;
+                used = 0;
+                bzero(ranges, 512);
+            }
+        }
+    }
+    if (used && ret == kIOReturnSuccess &&
+        !issueCommand(portState, ATA_CMD_DSM, 0, 1, ranges, 512, true, NULL, 0, ATA_DSM_TRIM))
+        ret = kIOReturnIOError;
+    IOFree(ranges, 512);
+    return ret;
+}
+
+uint32_t
+RavynAHCIPort::queueDepth(uint32_t portIndex) const
+{
+    return portIndex < 32 && fPorts[portIndex].ncq ? fPorts[portIndex].ncqDepth : 0;
+}
+
+const char *
+RavynAHCIPort::queueStatus(uint32_t portIndex) const
+{
+    return portIndex < 32 && fPorts[portIndex].ncqStatus ? fPorts[portIndex].ncqStatus : "Unknown";
+}
+
+bool
+RavynAHCIPort::trimEnabled(uint32_t portIndex) const
+{
+    return portIndex < 32 && fPorts[portIndex].trimOn;
+}
+
+const char *
+RavynAHCIPort::trimSupport(uint32_t portIndex) const
+{
+    return portIndex < 32 && fPorts[portIndex].trimSupport ? fPorts[portIndex].trimSupport : "Unknown";
+}
+
+const char *
+RavynAHCIPort::trimStatus(uint32_t portIndex) const
+{
+    return portIndex < 32 && fPorts[portIndex].trimStatus ? fPorts[portIndex].trimStatus : "Unknown";
+}
+
+uint32_t
+RavynAHCIPort::rotationRate(uint32_t portIndex) const
+{
+    return portIndex < 32 ? fPorts[portIndex].rotation : 0;
 }
 
 IOReturn

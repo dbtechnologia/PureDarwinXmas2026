@@ -53,6 +53,11 @@ public:
             UInt64  nblks,
             IOStorageSynchronizeOptions options = 0) override;
 
+    IOReturn doUnmap(
+            IOBlockStorageDeviceExtent * extents,
+            UInt32                       extentsCount,
+            IOStorageUnmapOptions        options = 0) override;
+
     IOReturn doEjectMedia(void) override;
     IOReturn doFormatMedia(UInt64 byteCapacity) override;
     UInt32   doGetFormatCapacities(
@@ -71,6 +76,9 @@ public:
                               bool * changedState = 0) override;
     IOReturn reportRemovability(bool * isRemovable) override;
     IOReturn reportWriteProtection(bool * isWriteProtected) override;
+
+    /* the NCQ and TRIM state as registry properties, System Information shows them */
+    void publishStatus(void);
 
 private:
     RavynAHCIPort * fParent;    /* weak ref:  parent outlives us */

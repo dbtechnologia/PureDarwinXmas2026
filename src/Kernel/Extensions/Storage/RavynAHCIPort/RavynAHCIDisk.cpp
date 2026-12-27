@@ -50,7 +50,29 @@ RavynAHCIDisk::initWithPort(RavynAHCIPort *parent, UInt32 portIndex)
     setLocation(loc);
     snprintf(buf, sizeof(buf) - 1, "disk%u", portIndex);
     setName(buf);
+    publishStatus();
     return true;
+}
+
+void
+RavynAHCIDisk::publishStatus(void)
+{
+    setProperty("NCQ Status", fParent->queueStatus(fPortIndex));
+    setProperty("NCQ Depth", fParent->queueDepth(fPortIndex), 32);
+    setProperty("TRIM Support", fParent->trimSupport(fPortIndex));
+    setProperty("TRIM Status", fParent->trimStatus(fPortIndex));
+    if (fParent->rotationRate(fPortIndex))
+        setProperty("Rotation Rate", fParent->rotationRate(fPortIndex), 32);
+
+    /* the storage stack only offers unmap to filesystems when the device lists it */
+    if (fParent->trimEnabled(fPortIndex)) {
+        OSDictionary *features = OSDictionary::withCapacity(1);
+        if (features) {
+            features->setObject(kIOStorageFeatureUnmap, kOSBooleanTrue);
+            setProperty(kIOStorageFeaturesKey, features);
+            features->release();
+        }
+    }
 }
 
 bool
@@ -133,6 +155,15 @@ RavynAHCIDisk::doSynchronize(UInt64 block,
 {
     if (!fParent) return kIOReturnNoDevice;
     return fParent->doFlush(fPortIndex);
+}
+
+IOReturn
+RavynAHCIDisk::doUnmap(IOBlockStorageDeviceExtent * extents,
+                       UInt32                       extentsCount,
+                       IOStorageUnmapOptions        options)
+{
+    if (!fParent) return kIOReturnNoDevice;
+    return fParent->doTrim(fPortIndex, extents, extentsCount);
 }
 
 IOReturn

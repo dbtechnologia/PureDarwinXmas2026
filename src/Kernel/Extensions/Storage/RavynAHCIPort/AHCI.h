@@ -40,6 +40,7 @@
 #define AHCI_GHC_HR     (1U<<0)   /* HBA Reset */
 
 #define AHCI_CAP_S64A   (1U<<31)  /* Supports 64-bit Addressing */
+#define AHCI_CAP_SNCQ   (1U<<30)  /* Supports Native Command Queuing */
 #define AHCI_CAP_SSS    (1U<<27)  /* Supports Staggered Spin-up */
 #define AHCI_CAP_NCS(c) (((c)>>8)&0x1f) /* Number of Command Slots (0-based) */
 #define AHCI_CAP_NP(c)  ((c)&0x1f)      /* Number of Ports (0-based) */
@@ -191,6 +192,10 @@ struct AHCIFIS_H2D {
 #define ATA_CMD_READ_DMA_EX  0x25
 #define ATA_CMD_WRITE_DMA_EX 0x35
 #define ATA_CMD_FLUSH_EXT    0xEA
+#define ATA_CMD_READ_FPDMA   0x60      /* READ FPDMA QUEUED */
+#define ATA_CMD_WRITE_FPDMA  0x61      /* WRITE FPDMA QUEUED */
+#define ATA_CMD_DSM          0x06      /* DATA SET MANAGEMENT */
+#define ATA_DSM_TRIM         0x01      /* its features value for TRIM */
 #define ATA_DEV_LBA          (1U<<6)   /* Device LBA bit */
 
 /* IDENTIFY offsets (in uint16_t words) */
@@ -199,6 +204,12 @@ struct AHCIFIS_H2D {
 #define IDENTIFY_CAP_83       83    /* Features supported: bit 10 = 48-bit LBA */
 #define IDENTIFY_MODEL_START  27    /* Model string (40 bytes, 20 words) */
 #define IDENTIFY_FIRMWARE_REV 23    /* Firmware revision (8 bytes, 4 words) */
+/* ACS-3 table 45: the words behind the NCQ and TRIM decisions */
+#define IDENTIFY_ADDITIONAL   69    /* bit 14 = reads after TRIM are deterministic, bit 5 = they return zeros */
+#define IDENTIFY_QUEUE_DEPTH  75    /* bits 4:0 = maximum queue depth - 1 */
+#define IDENTIFY_SATA_CAP     76    /* bit 8 = NCQ, all zeros or all ones = not reported */
+#define IDENTIFY_DSM          169   /* bit 0 = DATA SET MANAGEMENT takes TRIM */
+#define IDENTIFY_ROTATION     217   /* 1 = no moving parts, otherwise the rpm */
 #define IDENTIFY_SERIAL_START 10    /* Serial number (20 bytes, 10 words) */
 
 /* Memory layout per port */
@@ -222,6 +233,16 @@ enum {
     kPortDMAOffset = 0x1000,   // DMA bounce buffer: page-aligned
     kPortMemBytes  = 0x5000    // 0x1000 fixed overhead + 16 KiB DMA = 20 KiB
 };
+
+/* Queued commands have a command table per slot in memory of their own. 31 of the 32 slots, so the slot
+ * mask never needs a shift by 32. */
+#define AHCI_NCQ_MAX_DEPTH    31
+#define AHCI_NCQ_WINDOW       8     /* commands one large request keeps in the queue */
+#define AHCI_NCQ_MAX_ERRORS   3     /* queue errors before a disk goes back to one command at a time */
+
+/* TRIM: 64 ranges of up to 65535 sectors in one 512-byte block */
+#define AHCI_TRIM_RANGES      64
+#define AHCI_TRIM_RANGE_MAX   65535
 
 #define AHCI_TIMEOUT_MS       5000  /* enumeration: ready after reset, IDENTIFY */
 #define AHCI_COMMAND_TIMEOUT_MS 30000 /* a hard drive can need over 10 s to spin up */

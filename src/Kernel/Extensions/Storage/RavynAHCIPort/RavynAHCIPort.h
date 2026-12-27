@@ -32,6 +32,7 @@
 #include <IOKit/IOWorkLoop.h>
 #include <IOKit/IOInterruptEventSource.h>
 #include <IOKit/pci/IOPCIDevice.h>
+#include <IOKit/storage/IOBlockStorageDevice.h>
 #include "AHCI.h"
 
 #define kAssignedAddrKey "assigned-addresses"
@@ -56,6 +57,15 @@ public:
     IOReturn doWrite(uint32_t portIndex, uint64_t lba, uint32_t sectors,
                      IOMemoryDescriptor *buffer, uint64_t bufOff);
     IOReturn doFlush(uint32_t portIndex);
+    IOReturn doTrim (uint32_t portIndex, IOBlockStorageDeviceExtent *extents, uint32_t count);
+
+    /* what the disk nub shows in the registry */
+    uint32_t     queueDepth  (uint32_t portIndex) const;   /* 0 = one command at a time */
+    const char * queueStatus (uint32_t portIndex) const;
+    bool         trimEnabled (uint32_t portIndex) const;
+    const char * trimSupport (uint32_t portIndex) const;
+    const char * trimStatus  (uint32_t portIndex) const;
+    uint32_t     rotationRate(uint32_t portIndex) const;
 
     uint64_t sectorCount(uint32_t portIndex) const;
 
@@ -76,6 +86,38 @@ private:
         char                       model[41];
         char                       serial[21];
         char                       firmware[9];
+
+        /* NCQ. The masks have a bit per slot and are only touched under fCommandLock. */
+        bool                       ncq;        /* queued reads and writes are in use */
+        const char               * ncqStatus;
+        bool                       ncqDropped; /* just fell back to single commands, the nub is not told yet */
+        IOBufferMemoryDescriptor * ncqMem;     /* one command table per slot */
+        volatile uint8_t         * ncqVirt;
+        IOPhysicalAddress          ncqPhys;
+        uint32_t                   ncqDepth;
+        uint32_t                   ncqMask;
+        uint32_t                   ncqBusy;    /* slots that belong to a request */
+        uint32_t                   ncqIssued;  /* of these, the ones the disk works on */
+        uint32_t                   ncqDone;
+        uint32_t                   ncqFailed;
+        uint32_t                   ncqErrors;
+        bool                       ncqRecovering;
+        bool                       exclusive;  /* a command that must not mix with queued ones waits or runs */
+
+        /* TRIM */
+        bool                       trimCapable;
+        bool                       trimOn;
+        const char               * trimSupport;
+        const char               * trimStatus;
+        uint32_t                   rotation;
+    };
+
+    /* a piece of a request while it is in the queue */
+    struct QueuedChunk {
+        int                        slot;
+        uint64_t                   lba;
+        uint64_t                   offset;
+        uint32_t                   bytes;
     };
 
     IOPCIDevice         * fProvider;
@@ -125,7 +167,8 @@ private:
                       uint32_t    byteCount,
                       bool        write,
                       const AHCIPhysRegionDesc *sg = NULL,
-                      uint32_t    nsg = 0);
+                      uint32_t    nsg = 0,
+                      uint8_t     features = 0);
     bool runCommand(PortState  &portState,
                       uint8_t     ataCommand,
                       uint64_t    lba,
@@ -135,6 +178,7 @@ private:
                       bool        write,
                       const AHCIPhysRegionDesc *sg,
                       uint32_t    nsg,
+                      uint8_t     features,
                       bool * again);
     void pauseLocked(void);
     bool waitReadyLocked(uint32_t port, uint32_t timeoutMs);
@@ -143,6 +187,20 @@ private:
                      AHCIPhysRegionDesc *sg, uint32_t *nsg) const;
     IOReturn doTransfer(uint32_t portIndex, uint64_t lba, uint32_t sectors,
                         IOMemoryDescriptor *buffer, uint64_t bufOff, bool write);
+
+    IOReturn doTransferSingle(PortState &portState, uint64_t lba, uint32_t sectors,
+                        IOMemoryDescriptor *buffer, uint64_t bufOff, bool write);
+
+    /* NCQ, the Locked ones with fCommandLock held */
+    void setupQueue(PortState &portState, const uint16_t *id);
+    void setupTrim(PortState &portState, const uint16_t *id);
+    int  takeSlotLocked(PortState &portState, bool wait);
+    void dropSlotLocked(PortState &portState, int slot);
+    bool issueQueuedLocked(PortState &portState, int slot, uint64_t lba, uint32_t sectors, bool write,
+                           const AHCIPhysRegionDesc *sg, uint32_t nsg);
+    void reapQueueLocked(PortState &portState);
+    void failQueueLocked(PortState &portState);
+    bool waitQueuedLocked(PortState &portState, int slot);
 
     bool identifyDevice(PortState &portState, uint16_t *identifyWords512);
 

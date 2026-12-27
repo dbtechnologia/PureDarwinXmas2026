@@ -1,6 +1,6 @@
 # RavynAHCIPort: minimal AHCI/SATA disk driver (courtesy of ravynOS, Zoe Knox).
 # Matches ICH9 AHCI (0x29228086) + the generic AHCI PCI class 0x010601, so it
-# probes on QEMU q35 (ich9-ahci). Polling-based, slot-0-only for now; kept arch-
+# probes on QEMU q35 (ich9-ahci). Reads and writes queue (NCQ) where disk and controller can; kept arch-
 # agnostic (deps IOPCIFamily/IOStorageFamily build unconditionally) so it can
 # serve other platforms later.
 add_kext_bundle(RavynAHCIPort.kext INFO_PLIST Info.plist KERNEL_PRIVATE
