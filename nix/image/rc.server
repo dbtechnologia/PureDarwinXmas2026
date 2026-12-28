@@ -6,6 +6,18 @@
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 act=/nix/var/pd-activate
 run=$(readlink /run/current-system)
+# the drivers of the auxiliary KC (graphics, Wi-Fi) start here, before the daemons that wait for them. A driver that
+# hangs holds the boot for 10 s at most, the load goes on behind it. After it org.puredarwin.pdkext finds nothing to do
+load_aux() {
+  [ -x /usr/sbin/pdkext ] || return 0
+  /usr/sbin/pdkext boot &
+  aux=$!
+  n=0
+  while [ $n -lt 50 ] && kill -0 $aux 2>/dev/null; do
+    sleep 0.2
+    n=$((n + 1))
+  done
+}
 # the generation the files outside the store belong to
 last=$(readlink /run/activated-system) || last=$run
 pd=$(sysctl -n kern.bootargs 2>/dev/null | tr ' ' '\n' | sed -n 's/^pd_system=//p' | tail -n 1)
@@ -15,7 +27,10 @@ if [ -n "$pd" ] && [ ! -x "$pd/activate" ]; then
 fi
 if [ -z "$pd" ]; then
   # nothing names the kernel's generation, an unfinished activation still has to end
-  [ -s $act/unfinished ] || exit 0
+  if [ ! -s $act/unfinished ]; then
+    load_aux
+    exit 0
+  fi
   pd=$(sed -n 's/^to //p' $act/unfinished)
   [ -x "$pd/activate" ] || pd=$run
 fi
@@ -33,4 +48,5 @@ elif [ "$last" != "$pd" ]; then
     "$bless" order "$cur$("$bless" order | tr ',' '\n' | grep -vixF "$cur" | sed 's/^/,/' | tr -d '\n')"
   fi
 fi
+load_aux
 exit 0

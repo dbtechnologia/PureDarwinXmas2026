@@ -130,6 +130,15 @@ static int load_kext(const char *bundle_id)
 	return send_request(kKextRequestPredicateLoadFromKC, kKextRequestArgumentBundleIdentifierKey, bundle_id, bundle_id);
 }
 
+// the kernel takes one auxiliary KC per boot and has its UUID from then on, before that the sysctl fails
+static int aux_loaded(void)
+{
+	char uuid[64] = "";
+	size_t len = sizeof(uuid) - 1;
+
+	return sysctlbyname("kern.auxiliaryfilesetuuid", uuid, &len, NULL, 0) == 0 && uuid[0] != 0;
+}
+
 // at boot: load the aux KC if there is one, unless the boot args ask for a start without extensions
 static int boot_load(void)
 {
@@ -141,6 +150,9 @@ static int boot_load(void)
 		return 0;
 	}
 	if (access(AUX_KC_PATH, R_OK) != 0)
+		return 0;
+	// rc.server loads it before the daemons start, then the launchd job has nothing left to do
+	if (aux_loaded())
 		return 0;
 	if (load_aux(AUX_KC_PATH) != 0)
 		return 1;
