@@ -64,10 +64,12 @@
   PDE1000 = "Network";
   PDEcamPCI = "Platform";
   PDEventFD = "Core";
+  PDFBSDalc = "Network";
   PDFBSDaq = "Network";
   PDFBSDath = "Wireless";
   PDFBSDath10k = "Wireless";
   PDFBSDawg = "Network";
+  PDFBSDbge = "Network";
   PDFBSDem = "Network";
   PDFBSDigc = "Network";
   PDFBSDiwlwifi = "Wireless";

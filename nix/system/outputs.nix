@@ -35,7 +35,10 @@ rec {
     kexts-atheros = kextBuilds.PDFBSDath;
     kexts-ath10k = kextBuilds.PDFBSDath10k;
     kexts-mediatek = kextBuilds.PDFBSDmt76;
-    kexts-em = kextBuilds.PDFBSDem;
+    kexts-ethernet = pkgs.symlinkJoin {
+      name = "puredarwin-kexts-ethernet";
+      paths = [ kextBuilds.PDFBSDem kextBuilds.PDFBSDalc kextBuilds.PDFBSDbge ];
+    };
     kexts-i2c = pkgs.symlinkJoin {
       name = "puredarwin-kexts-i2c";
       paths = [ kextBuilds.PDACPIPlatform kextBuilds.PDDesignWareI2C ];

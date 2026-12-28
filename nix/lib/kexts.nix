@@ -110,6 +110,11 @@ in
     arches = x86arm; kc = x86; }
   { name = "PDFBSDigc.kext"; dir = "PDFBSDigc"; headers = [ "IONetworkingFamily" "IOPCIFamily" ]; extra = fbsdkpi;
     arches = x86arm; kc = x86; }
+  # freebsd alc for the atheros and killer gigabit nics and bge for the broadcom ones, aux KC like ix
+  { name = "PDFBSDalc.kext"; dir = "PDFBSDalc"; headers = [ "IONetworkingFamily" "IOPCIFamily" ]; extra = fbsdkpi;
+    arches = x86; kc = [ ]; }
+  { name = "PDFBSDbge.kext"; dir = "PDFBSDbge"; headers = [ "IONetworkingFamily" "IOPCIFamily" ]; extra = fbsdkpi;
+    arches = x86; kc = [ ]; }
   # freebsd ix for the intel 10g nics, loaded from the gpu images' aux KC like rtwn
   # freebsd aq for the aquantia and marvell aqtion 10g nics, loaded from the gpu images' aux KC like ix
   { name = "PDFBSDaq.kext"; dir = "PDFBSDaq"; headers = [ "IONetworkingFamily" "IOPCIFamily" ]; extra = fbsdkpi;
