@@ -1,0 +1,4 @@
+freebsd-src e57ff4d1c4c497a3fff82ba2d1b1e1cb07f29d5c (main, 2026-12-27)
+https://github.com/freebsd/freebsd-src/tree/e57ff4d1c4c497a3fff82ba2d1b1e1cb07f29d5c/sys/contrib/dev/athk
+files: the shared ath code and ath10k without the ahb, sdio, snoc and usb buses, leds, spectral, thermal, fwlog and tracing
+changed under __PUREDARWIN__: ath10k/ahb.h does not include linux/platform_device.h

@@ -66,12 +66,14 @@
   PDEventFD = "Core";
   PDFBSDaq = "Network";
   PDFBSDath = "Wireless";
+  PDFBSDath10k = "Wireless";
   PDFBSDawg = "Network";
   PDFBSDem = "Network";
   PDFBSDigc = "Network";
   PDFBSDiwlwifi = "Wireless";
   PDFBSDiwn = "Wireless";
   PDFBSDix = "Network";
+  PDFBSDmt76 = "Wireless";
   PDFBSDre = "Network";
   PDFBSDrge = "Network";
   PDFBSDrtw88 = "Wireless";

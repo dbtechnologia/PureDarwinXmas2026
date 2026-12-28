@@ -91,6 +91,8 @@ if(PUREDARWIN_ARCH STREQUAL "x86_64")
     add_subdirectory(Wireless/PDFBSDrtwn)
     add_subdirectory(Wireless/PDFBSDiwn)
     add_subdirectory(Wireless/PDFBSDath)
+    add_subdirectory(Wireless/PDFBSDath10k)
+    add_subdirectory(Wireless/PDFBSDmt76)
     add_subdirectory(Wireless/PDFBSDrun)
     add_subdirectory(Graphics/PDDRMDri)
     # amdgpu through drm-kmod; the drm-kmod tree comes from nix, so it is optional
@@ -207,7 +209,7 @@ add_dependencies(kexts
     AppleFileSystemDriver.kext Ext4FileSystemDriver.kext ApfsFileSystemDriver.kext
 )
 if(PUREDARWIN_ARCH STREQUAL "x86_64")
-    add_dependencies(kexts PDFBSDem.kext PDFBSDigc.kext PDFBSDix.kext PDFBSDaq.kext PDFBSDrge.kext PDFBSDre.kext PDFBSDrtw89.kext PDFBSDrtw88.kext PDFBSDiwlwifi.kext PDFBSDrtwn.kext PDFBSDiwn.kext PDFBSDath.kext PDFBSDrun.kext PDDRMDri.kext)
+    add_dependencies(kexts PDFBSDem.kext PDFBSDigc.kext PDFBSDix.kext PDFBSDaq.kext PDFBSDrge.kext PDFBSDre.kext PDFBSDrtw89.kext PDFBSDrtw88.kext PDFBSDiwlwifi.kext PDFBSDrtwn.kext PDFBSDiwn.kext PDFBSDath.kext PDFBSDath10k.kext PDFBSDmt76.kext PDFBSDrun.kext PDDRMDri.kext)
 endif()
 add_dependencies(kexts PDI2CFamily.kext PDI2CHID.kext PDDesignWareI2C.kext PDSPIFamily.kext PDIntelLPSSSPI.kext PDAppleSPITopcase.kext PDUSBNCM.kext PDUSBBluetooth.kext PDControlVault.kext)
 if(PUREDARWIN_ARM64 OR PUREDARWIN_ARM32)

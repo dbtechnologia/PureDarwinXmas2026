@@ -86,12 +86,28 @@ let
     polaris11 = [ "polaris11_" ];
     polaris12 = [ "polaris12_" ];
     vegam = [ "vegam_" ];
+    # gcn3 (r9 285, 380, fury, r7 m260 to m460) and the carrizo and stoney apus, codename files
+    topaz = [ "topaz_" ];
+    tonga = [ "tonga_" ];
+    fiji = [ "fiji_" ];
+    carrizo = [ "carrizo_" ];
+    stoney = [ "stoney_" ];
+    # vega 56, 64 and radeon vii, and the vega 12 of laptops, codename files
+    vega10 = [ "vega10_" ];
+    vega12 = [ "vega12_" ];
+    vega20 = [ "vega20_" ];
+    # van gogh, the steam deck's apu, codename files
+    vangogh = [ "vangogh_" ];
+    # navi 44 and 48 (radeon rx 9060 and 9070), their gc, psp, smu, sdma, dcn and vcn ip versions
+    navi4x = [ "gc_12_0_" "psp_14_0_2" "psp_14_0_3" "smu_14_0_" "sdma_7_0_" "dcn_4_0_1" "vcn_5_0_0" ];
   };
+  # what the desktop images carry: every family the driver knows from gcn2 on, without the compute-only cards
+  desktopAmdgpuFamilies = lib.attrNames amdgpuFirmwareFamilies;
   # families: a list of amdgpuFirmwareFamilies names, or "all"
   mkAmdgpuFirmware = families: let
     prefixes = if families == "all" then [ "" ]
       else lib.unique (lib.concatMap (f: amdgpuFirmwareFamilies.${f}) families);
-    tag = if families == "all" then "all" else lib.concatStringsSep "-" families;
+    tag = if families == "all" then "all" else if families == desktopAmdgpuFamilies then "desktop" else lib.concatStringsSep "-" families;
   in pkgs.runCommand "puredarwin-amdgpu-firmware-${tag}" { meta.license = pkgs.linux-firmware.meta.license; } ''
     fw=$out/Library/Firmware/amdgpu
     mkdir -p $fw
@@ -238,12 +254,12 @@ let
     kexts = drmGpuKexts;
     kcTools = kc-tools.packages.${system}.default;
     # radeon takes the pre-GCN parts it lists at a higher score than amdgpu's catch-all, amdgpu the rest
-    auxKexts = [ "PDDRM.kext" "PDDRMamdgpu.kext" "PDDRMi915.kext" "PDDRMnouveau.kext" "PDDRMradeon.kext" "PDDRMvirtio.kext" "PDFBSDiwlwifi.kext" "PDFBSDrtw88.kext" "PDFBSDiwn.kext" "PDFBSDath.kext" "PDFBSDrtwn.kext" "PDFBSDrun.kext" "PDFBSDix.kext" "PDFBSDaq.kext" "PDSerialHID.kext"
+    auxKexts = [ "PDDRM.kext" "PDDRMamdgpu.kext" "PDDRMi915.kext" "PDDRMnouveau.kext" "PDDRMradeon.kext" "PDDRMvirtio.kext" "PDFBSDiwlwifi.kext" "PDFBSDrtw88.kext" "PDFBSDiwn.kext" "PDFBSDath.kext" "PDFBSDath10k.kext" "PDFBSDmt76.kext" "PDFBSDrtwn.kext" "PDFBSDrun.kext" "PDFBSDix.kext" "PDFBSDaq.kext" "PDSerialHID.kext"
       # the MacroSilicon MS9133 usb display, matched only when one is plugged in
       "PDMS9133.kext" ];
   };
   # what every desktop image carries for the drm drivers: the combined aux KC and firmware
-  gpuDefaultPackages = [ gpuAuxFiles (mkAmdgpuFirmware [ "granite-ridge" "mendocino" "navi10" "navi12" "navi14" "navi21" "navi22" "navi23" "navi24" "navi31" "navi32" "navi33" "raven" "renoir" "rembrandt" "phoenix" "strix-point" "kaveri" "kabini" "mullins" "polaris10" "polaris11" "polaris12" "vegam" ]) i915Firmware iwlwifiFirmwareBuild
+  gpuDefaultPackages = [ gpuAuxFiles (mkAmdgpuFirmware desktopAmdgpuFamilies) i915Firmware iwlwifiFirmwareBuild
     # the gsp firmware nouveau loads for turing, ampere and ada cards
     nouveauFirmware ];
   gpuAuxFiles = pkgs.runCommand "puredarwin-gpu-aux" { meta.license = with lib.licenses; [ bsd3 mpl20 bsd2 mit ]; } ''
@@ -260,7 +276,7 @@ let
     # venus on the stock libdrm and PDDRMvirtio's render node, in place of the libdrm-virtgpu one
     extraPackages = builtins.filter (p: p != mesaVenusWaylandBuild && p != libdrmVirtgpuBuild)
       (dropGpuDefaults old.extraPackages) ++ [ mesaVenusDrmBuild userlandBuild gpuAuxFiles
-      (mkAmdgpuFirmware [ "granite-ridge" "mendocino" "navi10" "navi12" "navi14" "navi21" "navi22" "navi23" "navi24" "navi31" "navi32" "navi33" "raven" "renoir" "rembrandt" "phoenix" "strix-point" "kaveri" "kabini" "mullins" "polaris10" "polaris11" "polaris12" "vegam" ]) i915Firmware gfxInfoTool
+      (mkAmdgpuFirmware desktopAmdgpuFamilies) i915Firmware gfxInfoTool
       radvFiles libdrmAmdgpuBuild libvaBuild vulkanLoaderNoxBuild vulkanToolsNoxBuild i915GlFiles i915GlNeuswcEnv pdgltriBuild libelfBuild nouveauFirmware
       radeonFirmware iwlwifiFirmwareBuild ]
       # Ladybird as the browser, and the Nox GTK stack image-wayland has with the libraries
@@ -336,7 +352,8 @@ let
     src=${pkgs.linux-firmware}/lib/firmware
     for fam in 3160 3168 7260 7265 7265D 8000C 8265 9000-pu-b0-jf-b0 9260-th-b0-jf-b0 cc-a0 Qu-b0-hr-b0 Qu-b0-jf-b0 \
         Qu-c0-hr-b0 Qu-c0-jf-b0 QuZ-a0-hr-b0 QuZ-a0-jf-b0 ty-a0-gf-a0 so-a0-gf-a0 \
-        so-a0-gf4-a0 bz-b0-fm-c0 gl-c0-fm-c0; do
+        so-a0-gf4-a0 so-a0-hr-b0 so-a0-jf-b0 ma-b0-gf-a0 ma-b0-gf4-a0 ma-b0-hr-b0 \
+        bz-b0-gf-a0 bz-b0-hr-b0 bz-b0-wh-b0 bz-b0-fm-c0 gl-c0-fm-c0 sc-a0-fm-c0 sc-a0-wh-b0 sc2-a0-wh-b0; do
       for f in $(ls $src | grep -E "^iwlwifi-$fam-c?[0-9]+\.ucode(\.zst|\.xz)?$" | sort -V | tail -3) \
           $(ls $src | grep -E "^iwlwifi-$fam\.pnvm(\.zst|\.xz)?$"); do
         case "$f" in
