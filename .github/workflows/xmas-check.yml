@@ -1,0 +1,47 @@
+name: Xmas check
+
+# Builds the named flake outputs and nothing else, to see a change compile before the image, which takes hours
+
+on:
+  workflow_dispatch:
+    inputs:
+      outputs:
+        description: Flake outputs as a JSON list
+        default: '["pd.x86_64.audiotoolbox", "pd.x86_64.appkit", "pd.x86_64.appFrameworks", "pd.x86_64.userland", "kc.gpu"]'
+
+permissions:
+  contents: read
+
+env:
+  NIX_CONFIG: |
+    experimental-features = nix-command flakes
+    accept-flake-config = true
+    extra-substituters = https://hydra.lab004.dev
+    extra-trusted-public-keys = hydra.lab004.dev-1:gPXVaEarmWgIFDuqmpf+9gXetBCC9jxzkZg+CZ8cC+M=
+    connect-timeout = 20
+    stalled-download-timeout = 60
+    download-attempts = 8
+    fallback = true
+
+jobs:
+  build:
+    name: ${{ matrix.output }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        output: ${{ fromJSON(inputs.outputs) }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@v31
+
+      - name: Build
+        env:
+          OUTPUT: ${{ matrix.output }}
+        run: nix build -L ".#$OUTPUT"
