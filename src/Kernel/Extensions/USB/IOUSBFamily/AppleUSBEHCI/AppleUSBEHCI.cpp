@@ -1268,7 +1268,8 @@ IOReturn AppleUSBEHCI::Read(IOMemoryDescriptor *buffer, USBDeviceAddress address
     // a bulk read without a limit is out until the device has something, it can't hold up the bus for that
     bool idle = async && endpoint->transferType == kUSBBulk && !noDataTimeout && !completionTimeout;
     if ((!interrupt && !idle) || reqCount > kEHCIInSlotMaxLength)
-        return super::Read(buffer, address, endpoint, completion, noDataTimeout, completionTimeout, reqCount);
+        // not the overload with the time limits, which only calls this class's Read() again
+        return super::Read(buffer, address, endpoint, completion);
     if (async)
         return submitIn(buffer, address, endpoint, (UInt32)reqCount, completion, NULL);
 

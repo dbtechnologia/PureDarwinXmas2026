@@ -7,8 +7,9 @@ page cache can hide, the machine is reset and the checksums are taken again. Wit
 typed at the login window, which ends on the desktop. With --sticks FAT32 and exFAT sticks are plugged into the
 running system, which has to mount them under /Volumes, read them, write to the FAT32 ones and let go of them.
 With --desktop, which needs --login, the pointer and the keyboard work the Finder, the Dock, the right mouse button
-and the password dialog, and the shell says what came of it. With --mouse a USB mouse is plugged in, moved, pulled out and plugged in again. With --off, which needs --login for
-the password, the system is shut down at the end with the mouse still in, and the machine has to switch itself off.
+and the password dialog, and the shell says what came of it. With --mouse a USB mouse is plugged in, moved, pulled
+out and plugged in again. With --off, which needs --login for the password, the system is shut down
+at the end with the mouse still in, and the machine has to switch itself off.
 With --swap processes hold more memory than the machine has, which must reach the swap files and come back intact.
 """
 import argparse, json, os, re, socket, subprocess, sys, threading, time
@@ -367,7 +368,7 @@ def mouse(m, check):
         time.sleep(10)
         mice = m.answer('info mice')
         # the tablet and the PS/2 mouse are there too, the moves have to go to this one
-        found = re.search(r'Mouse #(\d+): QEMU USB Mouse', mice)
+        found = re.search(r'Mouse #(\d+): QEMU HID Mouse', mice)
         if not check(found is not None, f'mouse {turn}: the machine has it'):
             print(mice)
             return
@@ -511,14 +512,14 @@ def main():
     stalled = None
     if up and a.stall:
         stalled = len(m.text())
-        # 512 bytes a second: the read after the next one gets no answer until the limit goes away. A limit on
-        # the number of reads only makes each take a second. The drivers wait 8 seconds for a read and 20 for a write
-        m.hmp('block_set_io_throttle system 512 0 0 0 0 0')
-        threading.Timer(32, lambda: m.hmp('block_set_io_throttle system 0 0 0 0 0 0')).start()
+        # at this rate 64 KiB take 11 seconds, longer than the 8 the drivers wait for a read. It must not be much longer: the reset makes the emulator drop the request, and the whole machine
+        # stands still until that request is through
+        m.hmp('block_set_io_throttle system 6000 0 0 0 0 0')
+        threading.Timer(40, lambda: m.hmp('block_set_io_throttle system 0 0 0 0 0 0')).start()
         # what is read may be in memory already, what is written and synced has to reach the disk
         print('disk before:', m.moved(), flush=True)
-        ok = m.run('cd && dd if=/dev/urandom of=stall bs=1048576 count=32 && cksum stall && sync && cksum stall; '
-                   'cat /System/Library/Extensions/*/Contents/MacOS/* | cksum', 240)
+        ok = m.run('cat /System/Library/Extensions/*/Contents/MacOS/* /usr/lib/*.dylib | cksum; '
+                   'cd && dd if=/dev/urandom of=stall bs=1048576 count=32 && cksum stall && sync && cksum stall', 300)
         print('disk after:', m.moved(), flush=True)
         during = m.text(stalled)
         check(ok is not None and b'I/O error' not in during, 'reads and writes finish after the disk was silent')
@@ -533,6 +534,8 @@ def main():
     for line in log.splitlines():
         if BAD.search(line):
             print('LOG', line[:300].decode('utf-8', 'replace'))
+    if stalled is not None:
+        check(b'panic(' not in m.text(stalled), 'no panic after the disk was silent')
     check(not BAD.search(log), 'no disk or USB errors and no panic in the log')
     if a.bus == 'sata':
         check(b'NCQ On' in log, 'NCQ is on')
