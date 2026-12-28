@@ -129,7 +129,7 @@ Partes: Finder, Dock, barra de menus, Ajustes e a janela de senha, em `src/Users
 - **Causa (provada no código):** depois de um erro, o `pdauthd` recusa novas senhas por alguns segundos e a janela não
   sabia dessa espera. As janelas nunca tinham sido retiradas do sistema.
 - **Solução:** o `SecurityAgent` guarda a senha até o `pdauthd` aceitar e mostra a contagem quando a espera é longa. Há
-  botões de fechar, que cancela, e de minimizar, e o prazo é de 8 minutos. Commit `5d64ac78f`.
+  botões de fechar, que cancela, e de minimizar, e o prazo é de 8 minutos. Commit `5d64ac787`.
 - **Provas:** `xmas-boot.yml`, caso `desktop`, execução 52393990784: minimizar, restaurar, cancelar e senha certa depois
   de uma errada.
 - **Limite:** uma mudança de conta que o `pdaccountsd` já começou e um pacote no meio da instalação não são revertidos.
@@ -140,7 +140,7 @@ Partes: Finder, Dock, barra de menus, Ajustes e a janela de senha, em `src/Users
   deixava os que já estavam prontos.
 - **Solução:** `FinderJobs.m` copia, move e apaga em segundo plano. O cancelamento remove o que a cópia criou, e uma
   mudança de lugar só apaga os originais no fim. O `appinstall-service` encerra a cópia feita com senha. Commit
-  `5d64ac78f`.
+  `5d64ac787`.
 - **Provas:** cancelar na janela de senha não deixa nada, execução 52393990784. Cancelar no meio de uma cópia grande
   ainda não foi testado.
 
@@ -148,7 +148,7 @@ Partes: Finder, Dock, barra de menus, Ajustes e a janela de senha, em `src/Users
 
 - **Causa (provada no código):** o Finder só abria pastas recebidas ao iniciar. Com ele já aberto, o pedido apenas o
   trazia para a frente.
-- **Solução:** `application:openFile:` no Finder. Commit `5d64ac78f`.
+- **Solução:** `application:openFile:` no Finder. Commit `5d64ac787`.
 - **Provas:** `open` de uma pasta pelo terminal, execução 52393990784.
 
 ### DESK-4: O botão direito não abre menu em boa parte do sistema
@@ -156,13 +156,13 @@ Partes: Finder, Dock, barra de menus, Ajustes e a janela de senha, em `src/Users
 - **Causa (provada no código):** uma `NSView` sem menu engolia o clique em vez de passar adiante, Control com clique
   não abria menu, e muitos aplicativos não tinham menu nenhum.
 - **Solução:** correção em `NSView`, `NSWindow` e `NSTextView`, só no código, sem mudar cabeçalhos nem exportações. Menus
-  no Dock, na barra de menus, no Terminal, nos Ajustes e nos utilitários. Commit `5d64ac78f`.
+  no Dock, na barra de menus, no Terminal, nos Ajustes e nos utilitários. Commit `5d64ac787`.
 - **Provas:** menus da área de trabalho e do relógio, execução 52393990784.
 
 ### DESK-5: Finder e Dock com poucas opções
 
 - **Solução:** ajustes do Finder (ícones, extensões, arquivos ocultos, barras, pasta inicial) e do Dock (posição,
-  ocultar sozinho, pontos). O servidor de janelas reserva o espaço de um Dock lateral. Commit `5d64ac78f`.
+  ocultar sozinho, pontos). O servidor de janelas reserva o espaço de um Dock lateral. Commit `5d64ac787`.
 - **Provas:** visão em lista, Dock à esquerda, oculto e de volta pela borda, execução 52393990784.
 
 ### DESK-6: A senha é pedida para um arquivo que será recusado
