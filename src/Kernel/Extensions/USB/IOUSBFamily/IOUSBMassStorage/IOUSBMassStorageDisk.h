@@ -65,6 +65,7 @@ private:
     bool scsiModeSenseWP(bool *wp);
     bool fWriteProtected;
     bool scsiReadCapacity10();
+    bool waitUnitReady();
     bool scsiReadWrite10(UInt64 block, UInt32 nblks, IOMemoryDescriptor *buffer,
                          UInt64 bufOff, bool write);
 };

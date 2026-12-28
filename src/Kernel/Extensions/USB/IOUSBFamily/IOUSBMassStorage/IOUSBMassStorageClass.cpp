@@ -218,6 +218,22 @@ IOUSBMassStorageClass::readCSW(UInt32 *residueOut, UInt8 *statusOut)
     return ret;
 }
 
+// Reset recovery (bulk-only transport 5.3.4): the class reset, then both halts cleared. Without it a device
+// left in the middle of a command takes the next command block for data, and every retry fails too
+void
+IOUSBMassStorageClass::resetRecovery(const char *why)
+{
+    IOUSBDevRequest req;
+    bzero(&req, sizeof(req));
+    req.bmRequestType = 0x21;       // host to device, class, interface
+    req.bRequest = 0xFF;            // bulk-only mass storage reset
+    req.wIndex = fInterface->GetInterfaceNumber();
+    IOReturn rst = fInterface->DeviceRequest(&req);
+    IOReturn in = fBulkIn->ClearPipeStall(true);
+    IOReturn out = fBulkOut->ClearPipeStall(true);
+    MSC_Log("reset recovery after %s: reset %08x, clear in %08x out %08x", why, rst, in, out);
+}
+
 IOReturn
 IOUSBMassStorageClass::botTransfer(const void *cb, UInt8 cbLen,
                                    UInt32 dataLen, bool dataIn,
@@ -247,6 +263,8 @@ IOUSBMassStorageClass::botTransferLocked(const void *cb, UInt8 cbLen,
     IOReturn ret = sendCBW(cb, cbLen, dataLen, dataIn);
     if (ret != kIOReturnSuccess) {
         MSC_Log("CBW failed (%08x)", ret);
+        if (ret != kIOReturnNoDevice)
+            resetRecovery("a failed command block");
         return ret;
     }
 
@@ -260,8 +278,11 @@ IOUSBMassStorageClass::botTransferLocked(const void *cb, UInt8 cbLen,
             sub = IOSubMemoryDescriptor::withSubRange(
                 buffer, bufOff, dataLen,
                 dataIn ? kIODirectionIn : kIODirectionOut);
-            if (!sub)
+            if (!sub) {
+                // the device waits for a data stage that will not come
+                resetRecovery("no memory for the data stage");
                 return kIOReturnNoMemory;
+            }
             data = sub;
         }
 
@@ -279,6 +300,8 @@ IOUSBMassStorageClass::botTransferLocked(const void *cb, UInt8 cbLen,
             (dataIn ? fBulkIn : fBulkOut)->ClearPipeStall(true);
         } else if (ret != kIOReturnSuccess) {
             MSC_Log("data stage failed (%08x)", ret);
+            if (ret != kIOReturnNoDevice)
+                resetRecovery("a failed data stage");
             return ret;
         }
     }
@@ -286,9 +309,16 @@ IOUSBMassStorageClass::botTransferLocked(const void *cb, UInt8 cbLen,
     UInt32 residue = 0;
     UInt8 status = 0;
     ret = readCSW(&residue, &status);
-    if (ret != kIOReturnSuccess)
+    if (ret != kIOReturnSuccess) {
+        if (ret != kIOReturnNoDevice)
+            resetRecovery("a bad status wrapper");
         return ret;
+    }
 
+    if (status > 1) {
+        resetRecovery("a phase error");
+        return kIOReturnIOError;
+    }
     if (status != 0) {
         MSC_Log("command failed, CSW status %u residue %u", status, residue);
         return kIOReturnIOError;

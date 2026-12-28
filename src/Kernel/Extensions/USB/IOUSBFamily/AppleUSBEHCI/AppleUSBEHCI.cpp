@@ -23,6 +23,18 @@ EHCI_Log(const char *fmt, ...)
     kprintf("[AppleUSBEHCI] %s\n", buf);
 }
 
+// for what goes wrong on a real machine, where kprintf has no port to come out of
+static void
+EHCI_Error(const char *fmt, ...)
+{
+    char buf[512];
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(buf, sizeof(buf) - 1, fmt, args);
+    va_end(args);
+    IOLog("[AppleUSBEHCI] %s\n", buf);
+}
+
 bool AppleUSBEHCI::init(OSDictionary *propTable)
 {
     if (!super::init(propTable))
@@ -98,7 +110,7 @@ bool AppleUSBEHCI::start(IOService *provider)
         EHCI_Log("start provider=%p pci%x,%x pciclass,%06x", provider, vendor, device, classCode);
 
         if (!mapEHCIRegisters(_device)) {
-            EHCI_Log("failed to map BAR0");
+            EHCI_Error("failed to map BAR0");
             return false;
         }
     } else {
@@ -125,14 +137,14 @@ bool AppleUSBEHCI::start(IOService *provider)
              opRead32(kEHCIUSBIntr), opRead32(kEHCIConfigFlag));
 
     if (_capLength < 0x10 || version == 0xffff || version == 0) {
-        EHCI_Log("invalid EHCI capability block");
+        EHCI_Error("invalid EHCI capability block");
         return false;
     }
 
     if (_device)
         claimBIOSOwnership();
     if (!resetController()) {
-        EHCI_Log("controller halt/reset failed");
+        EHCI_Error("controller halt/reset failed");
         return false;
     }
 
@@ -168,7 +180,7 @@ bool AppleUSBEHCI::start(IOService *provider)
 
     opWrite32(kEHCIConfigFlag, 1);
     if (!runController(true)) {
-        EHCI_Log("controller failed to run");
+        EHCI_Error("controller failed to run");
         return false;
     }
     enablePeriodicSchedule(true);
@@ -407,16 +419,22 @@ void AppleUSBEHCI::claimBIOSOwnership(void)
         UInt8 next = (cap >> 8) & 0xffU;
         if (capId == 1) {
             EHCI_Log("legacy support cap @%02x value=%08x", off, cap);
-            if (cap & (1U << 16)) {
-                _device->configWrite32(off, cap | (1U << 24));
-                for (int i = 0; i < 100; i++) {
-                    cap = _device->configRead32(off);
-                    if (!(cap & (1U << 16)) && (cap & (1U << 24)))
-                        break;
-                    IOSleep(10);
-                }
-                EHCI_Log("legacy support after handoff value=%08x", _device->configRead32(off));
+            _device->configWrite32(off, cap | (1U << 24));
+            for (int i = 0; i < 100; i++) {
+                cap = _device->configRead32(off);
+                if (!(cap & (1U << 16)) && (cap & (1U << 24)))
+                    break;
+                IOSleep(10);
             }
+            if (cap & (1U << 16)) {
+                // firmware that never lets go is overruled, two owners would fight over the ports
+                EHCI_Error("firmware kept the controller, legacy support %08x, taking it", cap);
+                _device->configWrite32(off, (cap & ~(1U << 16)) | (1U << 24));
+            }
+            // no more SMIs for port changes and ownership, or the firmware keeps handling USB behind us (ehci 2.1.8)
+            _device->configWrite32(off + 4, 0);
+            EHCI_Log("legacy support after handoff value=%08x control=%08x", _device->configRead32(off),
+                     _device->configRead32(off + 4));
             if (next && next >= 0x40)
                 off = next;
             else
@@ -831,7 +849,7 @@ IOReturn AppleUSBEHCI::controlTransfer(USBDeviceAddress address,
     }
 
     if (!runController(true)) {
-        EHCI_Log("control transfer: controller failed to run");
+        EHCI_Error("control transfer: controller failed to run");
         request->wLenDone = 0;
         if (dataMem) {
             dataMem->complete();
@@ -944,9 +962,22 @@ IOReturn AppleUSBEHCI::interruptTransfer(IOMemoryDescriptor *buffer,
     usbDMAWriteBarrier();
 
     IOReturn ret = waitForQTD(td, 20);
+    // The controller may be in the middle of this queue head when the wait runs out. It then writes its own
+    // copy back over the halt, and the report still lands in the buffer. Halt until it sticks across a
+    // frame, only after that is the buffer ours again
+    for (int i = 0; i < 10; i++) {
+        _intrQH->nextqTDPtr = HostToUSBLong(kEHCIqTDTerminate);
+        _intrQH->qTDFlags = HostToUSBLong(kEHCIqTDStatusHalted);
+        usbDMAWriteBarrier();
+        if (ret != kIOReturnTimeout)
+            break;
+        IOSleep(2);
+        if (!(USBToHostLong(_intrQH->qTDFlags) & kEHCIqTDStatusActive))
+            break;
+    }
     UInt32 token = USBToHostLong(td->flags);
-    _intrQH->nextqTDPtr = HostToUSBLong(kEHCIqTDTerminate);
-    _intrQH->qTDFlags = HostToUSBLong(kEHCIqTDStatusHalted);
+    if (ret == kIOReturnTimeout && !(token & kEHCIqTDStatusActive))
+        ret = kIOReturnSuccess;     // it finished while being stopped, the report counts
 
     if (ret == kIOReturnTimeout) {
         ret = kIOUSBTransactionTimeout;
@@ -1248,7 +1279,7 @@ IOReturn AppleUSBEHCI::bulkTransfer(IOMemoryDescriptor *buffer, USBDeviceAddress
     usbDMAWriteBarrier();
 
     if (!runController(true)) {
-        EHCI_Log("bulk transfer: controller failed to run");
+        EHCI_Error("bulk transfer: controller failed to run");
         if (direct) {
             _bulkDMA->clearMemoryDescriptor(true);
         } else {
@@ -1261,7 +1292,8 @@ IOReturn AppleUSBEHCI::bulkTransfer(IOMemoryDescriptor *buffer, USBDeviceAddress
 
     UInt32 moved = 0;
     // slow sticks NAK or PING for seconds while they program flash, aborting mid-command desyncs them
-    UInt32 timeoutMs = 20000 + length / 64;
+    // a read has nothing to program, a stick silent for this long is stuck and gets its reset recovery
+    UInt32 timeoutMs = (isWrite || length <= 13 ? 20000 : 8000) + length / 64;
     IOReturn ret = enableAsyncSchedule(true)
                        ? waitForBulkChain(tdIndex, tdLength, tdCount, timeoutMs, &moved)
                        : kIOReturnTimeout;
@@ -1280,13 +1312,13 @@ IOReturn AppleUSBEHCI::bulkTransfer(IOMemoryDescriptor *buffer, USBDeviceAddress
                      _bulkDataToggle[address & 0x7fU][epNum][dirIndex]);
     } else if (ret == kIOUSBPipeStalled) {
         _bulkDataToggle[address & 0x7fU][epNum][dirIndex] = 0;
-        EHCI_Log("bulk STALL addr=%u ep=%u %s len=%u moved=%u qhFlags=%08x",
+        EHCI_Error("bulk STALL addr=%u ep=%u %s len=%u moved=%u qhFlags=%08x",
                  address, epNum, isWrite ? "OUT" : "IN", length, moved,
                  USBToHostLong(_asyncQH->qTDFlags));
     } else if (ret == kIOReturnTimeout) {
         UInt32 qhFlags = USBToHostLong(_asyncQH->qTDFlags);
         UInt32 td0     = USBToHostLong(qTDAt(0)->flags);
-        EHCI_Log("bulk timeout addr=%u ep=%u %s len=%u maxpkt=%u toggle=%u "
+        EHCI_Error("bulk timeout addr=%u ep=%u %s len=%u maxpkt=%u toggle=%u "
                  "qhFlags=%08x td0=%08x qhCaps=%08x cur=%08x td0phys=%08x sts=%08x",
                  address, epNum, isWrite ? "OUT" : "IN", length,
                  (unsigned)maxPacket, toggle, qhFlags, td0,
@@ -1369,7 +1401,7 @@ void AppleUSBEHCI::enumThreadLoop(void)
             if (connected && !_portAddress[port]) {
                 enumeratePort(port);
             } else if (!connected && _portAddress[port]) {
-                EHCI_Log("port %u disconnect", port);
+                EHCI_Error("port %u disconnect", port);
                 UInt8 a = _portAddress[port];
                 _portAddress[port] = 0;
                 removeDevice(a);
@@ -1475,7 +1507,7 @@ void AppleUSBEHCI::enumerateHub(USBDeviceAddress hubAddr)
     req.wLength = sizeof(hubDesc);
     req.pData = hubDesc;
     if (controlTransfer(hubAddr, &req) != kIOReturnSuccess || req.wLenDone < 3) {
-        EHCI_Log("hub %u GET_DESCRIPTOR(hub) failed", hubAddr);
+        EHCI_Error("hub %u GET_DESCRIPTOR(hub) failed", hubAddr);
         return;
     }
 
@@ -1530,7 +1562,7 @@ bool AppleUSBEHCI::enumerateHubPort(USBDeviceAddress hubAddr, UInt8 p)
         return false;
 
     if (!(portStatus & kUSBHubPortStatusEnable)) {
-        EHCI_Log("hub %u port %u not enabled after reset status=%04x",
+        EHCI_Error("hub %u port %u not enabled after reset status=%04x",
                  hubAddr, p, portStatus);
         return false;
     }
@@ -1631,7 +1663,7 @@ void AppleUSBEHCI::pollHubPorts(USBDeviceAddress hubAddr)
             if (enumerateHubPort(hubAddr, p)) {
                 _hubPortRetries[h][p] = kEHCIHubPortRetries;
             } else if (--_hubPortRetries[h][p] == 0) {
-                EHCI_Log("hub %u port %u giving up until the device is plugged in again", hubAddr, p);
+                EHCI_Error("hub %u port %u giving up until the device is plugged in again", hubAddr, p);
             }
         }
     }
@@ -1682,7 +1714,7 @@ void AppleUSBEHCI::removeDevice(UInt8 address)
     }
     _addrParent[a] = 0;
     _addrParentPort[a] = 0;
-    EHCI_Log("device %u removed", a);
+    EHCI_Error("device %u removed", a);
     if (dev) {
         dev->terminate();
         dev->release();
@@ -1704,7 +1736,7 @@ IOUSBDevice *AppleUSBEHCI::addressAndPublishDevice(const char *where, UInt32 por
     req.wLength = 8;
     req.pData = &devdesc;
     if (controlTransfer(0, &req) != kIOReturnSuccess || req.wLenDone < 8) {
-        EHCI_Log("%s %u GET_DESCRIPTOR(8) failed", where, port);
+        EHCI_Error("%s %u GET_DESCRIPTOR(8) failed", where, port);
         return NULL;
     }
 
@@ -1722,7 +1754,7 @@ IOUSBDevice *AppleUSBEHCI::addressAndPublishDevice(const char *where, UInt32 por
     req.bRequest = kUSBRqSetAddress;
     req.wValue = newAddr;
     if (controlTransfer(0, &req) != kIOReturnSuccess) {
-        EHCI_Log("%s %u SET_ADDRESS(%u) failed", where, port, newAddr);
+        EHCI_Error("%s %u SET_ADDRESS(%u) failed", where, port, newAddr);
         _addrState[newAddr] = kEHCIAddrFree;
         return NULL;
     }
@@ -1759,7 +1791,7 @@ IOUSBDevice *AppleUSBEHCI::addressAndPublishDevice(const char *where, UInt32 por
     if (outDeviceClass)
         *outDeviceClass = devdesc.bDeviceClass;
 
-    EHCI_Log("%s %u device %u published vid=%04x pid=%04x class=%02x",
+    EHCI_Error("%s %u device %u published vid=%04x pid=%04x class=%02x",
              where, port, newAddr, dev->GetVendorID(), dev->GetProductID(),
              devdesc.bDeviceClass);
     return dev;

@@ -25,7 +25,10 @@ MSD_Log(const char *fmt, ...)
 }
 
 #define kMaxTransferBytes     (512U * 1024U)
+#define SCSI_TEST_UNIT_READY  0x00
+#define SCSI_REQUEST_SENSE    0x03
 #define SCSI_INQUIRY          0x12
+#define SCSI_START_STOP_UNIT  0x1B
 #define SCSI_READ_CAPACITY10  0x25
 #define SCSI_MODE_SENSE6      0x1A
 #define SCSI_MODE_SENSE10     0x5A
@@ -59,7 +62,10 @@ IOUSBMassStorageDisk::initWithTransport(IOUSBBOTTransport *transport, UInt32 uni
 
     if (!scsiInquiry())
         MSD_Log("usbdisk%u: INQUIRY failed (continuing)", unit);
-    if (!scsiReadCapacity10())
+    // a fresh device answers the first command after INQUIRY with unit attention, REQUEST SENSE clears it
+    if (!waitUnitReady())
+        MSD_Log("usbdisk%u: not ready (continuing)", unit);
+    if (!scsiReadCapacity10() && !scsiReadCapacity10())
         MSD_Log("usbdisk%u: READ CAPACITY(10) failed", unit);
     if (!scsiModeSenseWP(&fWriteProtected))
         MSD_Log("usbdisk%u: MODE SENSE failed, taking it as writable", unit);
@@ -139,6 +145,45 @@ IOUSBMassStorageDisk::scsiInquiry()
     return ok;
 }
 
+// a disk behind a USB bridge can need seconds to start, an empty card reader is given up early
+bool
+IOUSBMassStorageDisk::waitUnitReady()
+{
+    const int kFastTries = 5;
+    uint64_t deadline;
+    int empty = 0;
+
+    IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::inTaskWithOptions(
+        kernel_task, kIODirectionInOut, 18);
+    if (!buf) return false;
+    const UInt8 *d = (const UInt8 *)buf->getBytesNoCopy();
+    bool ready = false;
+    clock_interval_to_deadline(15, kSecondScale, &deadline);
+    for (int i = 0; i == 0 || mach_absolute_time() < deadline; i++) {
+        UInt8 tur[6] = { SCSI_TEST_UNIT_READY, 0, 0, 0, 0, 0 };
+        IOReturn ret = fTransport->botTransfer(tur, sizeof(tur), 0, false, NULL, 0);
+        if (ret == kIOReturnSuccess) {
+            ready = true;
+            break;
+        }
+        if (ret == kIOReturnNoDevice) break;
+        bzero(buf->getBytesNoCopy(), 18);
+        UInt8 sense[6] = { SCSI_REQUEST_SENSE, 0, 0, 0, 18, 0 };
+        if (fTransport->botTransfer(sense, sizeof(sense), 18, true, buf, 0) == kIOReturnSuccess) {
+            MSD_Log("usbdisk%u: not ready, sense key=%x asc=%02x ascq=%02x", fUnit, d[2] & 0x0f, d[12], d[13]);
+            if (d[12] == 0x3a && ++empty >= kFastTries) break;
+        }
+        // some bridges only start their disk when told to
+        if (i == kFastTries) {
+            UInt8 startUnit[6] = { SCSI_START_STOP_UNIT, 0, 0, 0, 0x01, 0 };
+            (void)fTransport->botTransfer(startUnit, sizeof(startUnit), 0, false, NULL, 0);
+        }
+        IOSleep(i < kFastTries ? 100 : 500);
+    }
+    buf->release();
+    return ready;
+}
+
 bool
 IOUSBMassStorageDisk::scsiReadCapacity10()
 {
@@ -187,6 +232,7 @@ IOUSBMassStorageDisk::scsiReadWrite10(UInt64 block, UInt32 nblks,
     for (int attempt = 0; attempt < 4; attempt++) {
         IOReturn ret = fTransport->botTransfer(cdb, sizeof(cdb), dataLen, !write, buffer, bufOff);
         if (ret == kIOReturnSuccess) return true;
+        if (ret == kIOReturnNoDevice) return false;
         MSD_Log("usbdisk%u BOT %s block=%llu nblks=%u attempt %d failed, retrying",
                 fUnit, write ? "write" : "read", block, nblks, attempt);
     }

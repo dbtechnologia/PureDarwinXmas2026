@@ -47,6 +47,7 @@ private:
                                IOMemoryDescriptor *buffer, UInt64 bufOff);
     IOReturn sendCBW(const void *cb, UInt8 cbLen, UInt32 dataLen, bool dataIn);
     IOReturn readCSW(UInt32 *residueOut, UInt8 *statusOut);
+    void resetRecovery(const char *why);
 };
 
 #endif /* _IOUSB_MASS_STORAGE_CLASS_H */
