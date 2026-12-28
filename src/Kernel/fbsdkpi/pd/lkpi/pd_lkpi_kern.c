@@ -120,8 +120,12 @@ pd_lkpi_yield(void)
 unsigned long
 pd_lkpi_physmem(void)
 {
-	// in pages, linuxkpi only sizes caches from it
-	return (unsigned long)(4ULL << 30) / PAGE_SIZE;
+	// in pages. i915 and ttm take the limit of what buffers may use from it
+	static unsigned long pages;
+
+	if (pages == 0)
+		pages = (unsigned long)(pdos_memory_size() / PAGE_SIZE);
+	return pages;
 }
 
 char *

@@ -37,6 +37,13 @@ size_t pdos_malloc_size(void *ptr);
 void *pdos_malloc_contig(size_t size, size_t align, uint64_t maxaddr, uint64_t *phys);
 void *pdos_malloc_contig_wc(size_t size, size_t align, uint64_t maxaddr, uint64_t *phys);
 void pdos_free_contig(void *ptr, size_t size);
+// zeroed kernel memory the system may compress or write to swap, NULL past 512 MB
+void *pdos_malloc_pageable(size_t size);
+void pdos_free_pageable(void *ptr, size_t size);
+// the ram of the machine
+uint64_t pdos_memory_size(void);
+// blocks while there is enough free memory, returns 1 (getting low) to 3 (almost none), -1 if it cannot tell
+int pdos_wait_low_memory(void);
 uint64_t pdos_vtophys(const void *va);
 // uncached: 0 cached, 1 uncached, 2 write-combining
 void *pdos_map_phys(uint64_t phys, size_t size, int uncached);

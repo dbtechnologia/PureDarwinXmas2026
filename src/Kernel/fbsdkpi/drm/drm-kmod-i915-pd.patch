@@ -122,6 +122,37 @@ diff --git a/drivers/gpu/drm/i915/gem/i915_gem_mman.c b/drivers/gpu/drm/i915/gem
  	return 3;
  #else
  	return 5;
+diff --git a/drivers/gpu/drm/i915/gem/i915_gem_shmem.c b/drivers/gpu/drm/i915/gem/i915_gem_shmem.c
+--- a/drivers/gpu/drm/i915/gem/i915_gem_shmem.c
++++ b/drivers/gpu/drm/i915/gem/i915_gem_shmem.c
+@@ -326,9 +326,16 @@
+ 	return 0;
+ }
+ 
++#ifdef __PUREDARWIN__
++void pd_shmem_writeback(vm_object_t obj);
++#endif
++
+ #ifdef __FreeBSD__
+ void __shmem_writeback(size_t size, vm_object_t mapping)
+ {
++#ifdef __PUREDARWIN__
++	pd_shmem_writeback(mapping);
++#endif
+ }
+ #else
+ void __shmem_writeback(size_t size, struct address_space *mapping)
+@@ -393,6 +400,10 @@
+ 		return 0;
+ 	}
+ 
++#ifdef __PUREDARWIN__
++	/* no kswapd comes by later for the pages, they go now */
++	flags |= I915_GEM_OBJECT_SHRINK_WRITEBACK;
++#endif
+ 	if (flags & I915_GEM_OBJECT_SHRINK_WRITEBACK)
+ 		shmem_writeback(obj);
+ 
 diff --git a/drivers/gpu/drm/i915/gt/intel_ggtt.c b/drivers/gpu/drm/i915/gt/intel_ggtt.c
 --- a/drivers/gpu/drm/i915/gt/intel_ggtt.c
 +++ b/drivers/gpu/drm/i915/gt/intel_ggtt.c

@@ -37,6 +37,13 @@
 TAILQ_HEAD(, shrinker) lkpi_shrinkers = TAILQ_HEAD_INITIALIZER(lkpi_shrinkers);
 static struct sx sx_shrinker;
 
+#ifdef __PUREDARWIN__
+#include "../../../../pd_fbsd_os.h"
+
+static void pd_lowmem_thread(void *);
+static bool pd_lowmem_started;
+#endif
+
 struct shrinker *
 linuxkpi_shrinker_alloc(unsigned int flags, const char *fmt, ...)
 {
@@ -62,6 +69,10 @@ linuxkpi_register_shrinker(struct shrinker *s)
 	sx_xlock(&sx_shrinker);
 	s->flags |= SHRINKER_REGISTERED;
 	TAILQ_INSERT_TAIL(&lkpi_shrinkers, s, next);
+#ifdef __PUREDARWIN__
+	if (!pd_lowmem_started)
+		pd_lowmem_started = pdos_thread_start(pd_lowmem_thread, NULL) != NULL;
+#endif
 	sx_xunlock(&sx_shrinker);
 	return (0);
 }
@@ -95,6 +106,60 @@ linuxkpi_synchronize_shrinkers(void)
 }
 
 #define	SHRINKER_BATCH	512
+
+#ifdef __PUREDARWIN__
+/*
+ * There is no vm_lowmem event here. A thread waits for xnu's memory pressure level and
+ * asks each shrinker for a part of what it has, more the less memory there is, so that
+ * the buffers in use are not all thrown out and brought back at once.
+ */
+static void
+pd_shrink_some(struct shrinker *s, int level)
+{
+	struct shrink_control sc = { 0 };
+	unsigned long count, target, batch, scanned = 0;
+
+	count = s->count_objects(s, &sc);
+	if (count == 0)
+		return;
+	target = count >> (4 - level);
+	if (target == 0)
+		target = count;
+	batch = s->batch ? s->batch : SHRINKER_BATCH;
+	while (scanned < target) {
+		sc.nr_to_scan = MIN(batch, target - scanned);
+		sc.nr_scanned = sc.nr_to_scan;
+		if (s->scan_objects(s, &sc) == SHRINK_STOP)
+			break;
+		scanned += sc.nr_to_scan;
+	}
+}
+
+static void
+pd_lowmem_thread(void *arg __unused)
+{
+	struct shrinker *s;
+	int level, last = 0;
+	unsigned int wait = 1;
+	int64_t ended = 0;
+
+	while ((level = pdos_wait_low_memory()) > 0) {
+		/* at the same level again and again wait longer, up to 16 seconds */
+		if (level > last || pdos_uptime_us() - ended > 2000000)
+			wait = 1;
+		else if (wait < 16)
+			wait *= 2;
+		last = level;
+		sx_xlock(&sx_shrinker);
+		TAILQ_FOREACH(s, &lkpi_shrinkers, next)
+			pd_shrink_some(s, level);
+		sx_xunlock(&sx_shrinker);
+		pdos_sleep_us((uint64_t)wait * 1000000);
+		ended = pdos_uptime_us();
+	}
+	pdos_thread_exit();
+}
+#else
 
 static void
 shrinker_shrink(struct shrinker *s)
@@ -132,14 +197,17 @@ linuxkpi_vm_lowmem(void *arg __unused, int flags __unused)
 }
 
 static eventhandler_tag lowmem_tag;
+#endif
 
 static void
 linuxkpi_sysinit_shrinker(void *arg __unused)
 {
 
 	sx_init(&sx_shrinker, "lkpi-shrinker");
+#ifndef __PUREDARWIN__
 	lowmem_tag = EVENTHANDLER_REGISTER(vm_lowmem, linuxkpi_vm_lowmem,
 	    NULL, EVENTHANDLER_PRI_FIRST);
+#endif
 }
 
 static void
@@ -147,7 +215,9 @@ linuxkpi_sysuninit_shrinker(void *arg __unused)
 {
 
 	sx_destroy(&sx_shrinker);
+#ifndef __PUREDARWIN__
 	EVENTHANDLER_DEREGISTER(vm_lowmem, lowmem_tag);
+#endif
 }
 
 SYSINIT(linuxkpi_shrinker, SI_SUB_DRIVERS, SI_ORDER_ANY,

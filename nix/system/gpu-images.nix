@@ -194,7 +194,10 @@ let
     echo "== neuswc"
     grep -E '^neuswc:|^IOFramebuffer:' /var/log/neuswc.log 2>/dev/null || echo "no /var/log/neuswc.log"
     echo "== kernel"
-    dmesg | grep -E 'PDDRMi915|PDDRMFramebuffer|IGD stolen|i915' | tail -20
+    dmesg | grep -E 'PDDRMi915|PDDRMFramebuffer|PDDRM:|IGD stolen|i915' | tail -20
+    echo "== memory"
+    sysctl hw.memsize kern.memorystatus_vm_pressure_level vm.swapfileprefix vm.swapusage
+    ls -l /private/var/vm
     EOF
     chmod +x $out/usr/bin/pd-gfxinfo
   '';

@@ -38,6 +38,7 @@ extern uint64_t pmap_find_pa(pmap_t pmap, addr64_t va);
 #endif
 extern boolean_t ml_set_interrupts_enabled(boolean_t enable);
 extern boolean_t ml_get_interrupts_enabled(void);
+extern kern_return_t mach_vm_pressure_level_monitor(boolean_t wait_for_pressure, unsigned int *pressure_level);
 }
 
 static lck_grp_t *sGroup;
@@ -289,6 +290,46 @@ pdos_free_contig(void *ptr, size_t size)
 	m->buffer->complete();
 	m->buffer->release();
 	IOFree(m, sizeof(pd_mapping));
+}
+
+void *
+pdos_malloc_pageable(size_t size)
+{
+	return size == 0 ? NULL : IOMallocPageable(size, PAGE_SIZE);
+}
+
+void
+pdos_free_pageable(void *ptr, size_t size)
+{
+	if (ptr != NULL)
+		IOFreePageable(ptr, size);
+}
+
+uint64_t
+pdos_memory_size(void)
+{
+	uint64_t bytes = 0;
+	size_t len = sizeof(bytes);
+
+	if (sysctlbyname("hw.memsize", &bytes, &len, NULL, 0) != 0 || bytes == 0)
+		bytes = 4ULL << 30;
+	return bytes;
+}
+
+int
+pdos_wait_low_memory(void)
+{
+	for (;;) {
+		// 0 is normal: this returns once the level is another one
+		unsigned int level = 0;
+		kern_return_t kr = mach_vm_pressure_level_monitor(TRUE, &level);
+
+		if (kr == KERN_SUCCESS && level != 0)
+			return level > 3 ? 3 : (int)level;
+		if (kr != KERN_SUCCESS && kr != KERN_ABORTED)
+			return -1;
+		IOSleep(1000);
+	}
 }
 
 // contiguous memory the cpu sees write-combined, for a device that does not snoop the cpu caches
