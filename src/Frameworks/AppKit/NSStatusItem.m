@@ -8,6 +8,8 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSStatusItem.h>
+#import <AppKit/NSGraphics.h>
+#import <AppKit/NSColor.h>
 #import <AppKit/NSStatusBar.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSImage.h>
@@ -435,7 +437,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 - (void)drawStatusBarBackgroundInRect:(NSRect)rect withHighlight:(BOOL)highlight{
-    NSUnimplementedMethod();
+    // the bar shows through an item, only a highlight is drawn
+    if(highlight){
+        [[NSColor selectedMenuItemColor] setFill];
+        NSRectFillUsingOperation(rect,NSCompositeSourceOver);
+    }
 }
 
 // Coder support

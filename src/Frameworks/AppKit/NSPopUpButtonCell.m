@@ -7,6 +7,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSPopUpButtonCell.h>
+#import <AppKit/NSPopUpButton.h>
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSGraphics.h>
@@ -487,6 +488,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     origin=[controlView convertPoint:origin toView:nil];
     origin=[[controlView window] convertBaseToScreen:origin];
 
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSPopUpButtonWillPopUpNotification object:controlView];
     [[_menu delegate] menuNeedsUpdate: _menu];
 //	[[_menu delegate] menuWillOpen: _menu];
     NSMenu *menu = _menu;

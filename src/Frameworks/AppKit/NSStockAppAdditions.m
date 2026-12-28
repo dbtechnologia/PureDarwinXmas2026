@@ -261,7 +261,6 @@ __attribute__((swiftcall)) void PDRectFrameWithWidthUsing(CGFloat width, NSCompo
 - (void)setAutomaticTextReplacementEnabled:(BOOL)flag { }
 - (void)setAutomaticQuoteSubstitutionEnabled:(BOOL)flag { }
 - (void)setAutomaticDashSubstitutionEnabled:(BOOL)flag { }
-- (void)setAutomaticSpellingCorrectionEnabled:(BOOL)flag { }
 - (void)setAutomaticTextCompletionEnabled:(BOOL)flag { }
 @end
 

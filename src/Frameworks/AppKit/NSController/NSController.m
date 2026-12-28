@@ -48,8 +48,8 @@ BOOL NSIsControllerMarker(id object)
 }
 
 -initWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
-   return self;
+   // editors are open edits, a nib has none
+   return [self init];
 }
 
 -(void)encodeWithCoder:(NSCoder *)coder {

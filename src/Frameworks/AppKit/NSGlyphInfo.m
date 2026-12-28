@@ -7,6 +7,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSGlyphInfo.h>
+#import <AppKit/NSFont.h>
 #import <AppKit/NSRaise.h>
 
 @implementation NSGlyphInfo
@@ -24,18 +25,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 +(NSGlyphInfo *)glyphInfoWithCharacterIdentifier:(NSUInteger)identifier collection:(NSCharacterCollection)collection baseString:(NSString *)baseString {
-   NSUnimplementedMethod();
-   return nil;
+   return [[[self alloc] initWithCharacterIdentifier:identifier collection:collection glyphName:nil] autorelease];
 }
 
 +(NSGlyphInfo *)glyphInfoWithGlyph:(NSGlyph)glyph forFont:(NSFont *)font baseString:(NSString *)baseString {
-   NSUnimplementedMethod();
-   return nil;
+   return [[[self alloc] initWithCharacterIdentifier:glyph collection:0 glyphName:nil] autorelease];
 }
 
 +(NSGlyphInfo *)glyphInfoWithGlyphName:(NSString *)glyphName forFont:(NSFont *)font baseString:(NSString *)baseString {
-   NSUnimplementedMethod();
-   return nil;
+   return [[[self alloc] initWithCharacterIdentifier:[font glyphWithName:glyphName] collection:0 glyphName:glyphName] autorelease];
 }
 
 -(NSUInteger)characterIdentifier {

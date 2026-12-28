@@ -72,12 +72,24 @@ static id gifValue(CFDictionaryRef properties,NSString *key) {
 }
 
 +(void)getTIFFCompressionTypes:(const NSTIFFCompression **)types count:(NSInteger *)count {
-   NSUnimplementedMethod();
+   static const NSTIFFCompression written[]={ NSTIFFCompressionNone };
+
+   if(types!=NULL)
+    *types=written;
+   if(count!=NULL)
+    *count=1;
 }
 
 +(NSString *)localizedNameForTIFFCompressionType:(NSTIFFCompression)type {
-   NSUnimplementedMethod();
-   return nil;
+   switch(type){
+    case NSTIFFCompressionNone:      return @"None";
+    case NSTIFFCompressionCCITTFAX3: return @"CCITT Fax 3";
+    case NSTIFFCompressionCCITTFAX4: return @"CCITT Fax 4";
+    case NSTIFFCompressionLZW:       return @"LZW";
+    case NSTIFFCompressionJPEG:      return @"JPEG";
+    case NSTIFFCompressionPackBits:  return @"PackBits";
+    default:                         return nil;
+   }
 }
 
 +(NSData *)TIFFRepresentationOfImageRepsInArray:(NSArray *)array {
@@ -99,8 +111,10 @@ static id gifValue(CFDictionaryRef properties,NSString *key) {
 }
 
 +(NSData *)representationOfImageRepsInArray:(NSArray *)array usingType:(NSBitmapImageFileType)type properties:(NSDictionary *)properties {
-   NSUnimplementedMethod();
-   return nil;
+   if(type==NSTIFFFileType)
+    return [self TIFFRepresentationOfImageRepsInArray:array];
+   // the other formats hold one picture
+   return [(NSBitmapImageRep *)[array firstObject] representationUsingType:type properties:properties];
 }
 
 +(NSArray *)imageUnfilteredPasteboardTypes {
@@ -696,20 +710,54 @@ static id gifValue(CFDictionaryRef properties,NSString *key) {
 }
 
 -(void)colorizeByMappingGray:(CGFloat)gray toColor:(NSColor *)color blackMapping:(NSColor *)blackMapping whiteMapping:(NSColor *)whiteMapping {
-   NSUnimplementedMethod();
+   CGFloat   low[4],middle[4],high[4];
+   NSInteger x,y,i;
+
+   color=[color colorUsingColorSpaceName:NSDeviceRGBColorSpace];
+   blackMapping=[blackMapping colorUsingColorSpaceName:NSDeviceRGBColorSpace];
+   whiteMapping=[whiteMapping colorUsingColorSpaceName:NSDeviceRGBColorSpace];
+   if(color==nil || blackMapping==nil || whiteMapping==nil)
+    return;
+   [blackMapping getRed:low green:low+1 blue:low+2 alpha:low+3];
+   [color getRed:middle green:middle+1 blue:middle+2 alpha:middle+3];
+   [whiteMapping getRed:high green:high+1 blue:high+2 alpha:high+3];
+   gray=MAX(0.0,MIN(1.0,gray));
+   for(y=0;y<_pixelsHigh;y++)
+    for(x=0;x<_pixelsWide;x++){
+     NSColor *old=[[self colorAtX:x y:y] colorUsingColorSpaceName:NSDeviceRGBColorSpace];
+     CGFloat  from[4],to[4],level,part;
+
+     if(old==nil)
+      continue;
+     [old getRed:from green:from+1 blue:from+2 alpha:from+3];
+     level=0.3*from[0]+0.59*from[1]+0.11*from[2];
+     if(level<gray){
+      part=level/gray;
+      for(i=0;i<3;i++)
+       to[i]=low[i]+(middle[i]-low[i])*part;
+     }
+     else {
+      part=gray<1?(level-gray)/(1-gray):0;
+      for(i=0;i<3;i++)
+       to[i]=middle[i]+(high[i]-middle[i])*part;
+     }
+     [self setColor:[NSColor colorWithDeviceRed:to[0] green:to[1] blue:to[2] alpha:from[3]] atX:x y:y];
+    }
 }
 
+// only an uncompressed TIFF is written
 -(void)getCompression:(NSTIFFCompression *)compression factor:(float *)factor {
-   NSUnimplementedMethod();
+   if(compression!=NULL)
+    *compression=NSTIFFCompressionNone;
+   if(factor!=NULL)
+    *factor=0;
 }
 
 -(void)setCompression:(NSTIFFCompression)compression factor:(float)factor {
-   NSUnimplementedMethod();
 }
 
 -(BOOL)canBeCompressedUsing:(NSTIFFCompression)compression {
-   NSUnimplementedMethod();
-   return NO;
+   return compression==NSTIFFCompressionNone;
 }
 
 -(NSData *)representationUsingType:(NSBitmapImageFileType)type properties:(NSDictionary *)properties {
@@ -781,12 +829,41 @@ static id gifValue(CFDictionaryRef properties,NSString *key) {
                                                       factor:factor];
 }
 
+static void releasePixels(void *info,const void *data,size_t size) {
+   free((void *)data);
+}
+
+// a CGImage has its samples side by side, so 8 bit planes are copied together
+-(CGImageRef)_pdCreateImageFromPlanes {
+   NSInteger     rowBytes=_pixelsWide*_samplesPerPixel,x,y,s;
+   unsigned char *pixels;
+
+   if(_bitsPerSample!=8 || (pixels=malloc(MAX(rowBytes*_pixelsHigh,1)))==NULL)
+    return NULL;
+   for(s=0;s<_samplesPerPixel;s++)
+    for(y=0;y<_pixelsHigh;y++){
+     const unsigned char *from=_bitmapPlanes[s]+y*_bytesPerRow;
+     unsigned char       *to=pixels+y*rowBytes+s;
+
+     for(x=0;x<_pixelsWide;x++,to+=_samplesPerPixel)
+      *to=from[x];
+    }
+
+   CGDataProviderRef provider=CGDataProviderCreateWithData(NULL,pixels,rowBytes*_pixelsHigh,releasePixels);
+   // the padding test in CGBitmapInfo is about interleaved pixels, planes have none
+   CGBitmapInfo      info=[self hasAlpha]?[self CGBitmapInfo]:(CGBitmapInfo)kCGImageAlphaNone;
+   CGImageRef        image=CGImageCreate(_pixelsWide,_pixelsHigh,8,8*_samplesPerPixel,rowBytes,[self CGColorSpace],info,provider,NULL,NO,kCGRenderingIntentDefault);
+
+   CGDataProviderRelease(provider);
+   return image;
+}
+
 -(CGImageRef)createCGImageIfNeeded {
    if(_cgImage!=NULL)
     return CGImageRetain(_cgImage);
 
    if(_isPlanar)
-    NSUnimplementedMethod();
+    return [self _pdCreateImageFromPlanes];
 
   CGDataProviderRef provider=CGDataProviderCreateWithData(NULL,_bitmapPlanes[0],_bytesPerRow*_pixelsHigh,NULL);
 

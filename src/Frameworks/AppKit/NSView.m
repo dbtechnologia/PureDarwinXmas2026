@@ -3172,6 +3172,8 @@ static void displayIntoContext(NSView *self,NSRect rect,NSGraphicsContext *conte
    return NO;
 }
 
+extern NSString *const NSScrollViewDidLiveScrollNotification; // NSAppKitAdditions.m
+
 -(void)scrollWheel:(NSEvent *)event {
     NSScrollView *scrollView=[self enclosingScrollView];
 
@@ -3199,6 +3201,8 @@ static void displayIntoContext(NSView *self,NSRect rect,NSGraphicsContext *conte
             visible.origin.x=NSMaxX(bounds)-visible.size.width;
 
         [documentView scrollRectToVisible:visible];
+        // a wheel turn has no beginning or end
+        [[NSNotificationCenter defaultCenter] postNotificationName:NSScrollViewDidLiveScrollNotification object:scrollView];
     }
 }
 

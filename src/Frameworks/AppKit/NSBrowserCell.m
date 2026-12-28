@@ -44,13 +44,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return _isLoaded;
 }
 
-/*
--(NSImage *)image {
-   NSUnimplementedMethod();
-   return nil;
-}
-*/
-
 -(NSImage *)alternateImage {
    return _alternateImage;
 }
@@ -64,7 +57,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)setImage:(NSImage *)value {
-   NSUnimplementedMethod();
+   // not NSCell's, a browser cell with an image still is a text cell
+   value=[value retain];
+   [_image release];
+   _image=value;
 }
 
 -(void)setAlternateImage:(NSImage *)value {

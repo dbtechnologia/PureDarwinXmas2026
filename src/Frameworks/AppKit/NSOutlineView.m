@@ -100,6 +100,16 @@ static inline id childOfItemAtIndex(NSOutlineView *self,id item,int index){
     NSUnimplementedMethod();
 }
 
+-(void)moveColumn:(NSInteger)columnIndex toColumn:(NSInteger)newIndex {
+    NSInteger count=[[self tableColumns] count];
+
+    [super moveColumn:columnIndex toColumn:newIndex];
+    if(columnIndex==newIndex || columnIndex<0 || columnIndex>=count || newIndex<0 || newIndex>=count)
+        return;
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSOutlineViewColumnDidMoveNotification object:self
+        userInfo:[NSDictionary dictionaryWithObjectsAndKeys:[NSNumber numberWithInteger:columnIndex],@"NSOldColumn",[NSNumber numberWithInteger:newIndex],@"NSNewColumn",nil]];
+}
+
 -(void)invalidateRowCache {
     _numberOfCachedRows = 0;
 }

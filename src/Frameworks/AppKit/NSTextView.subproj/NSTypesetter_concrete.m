@@ -95,6 +95,7 @@ static void loadGlyphAndCharacterCacheForLocation(NSTypesetter_concrete *self,NS
         _scanRect = proposedRect;
 
     float    fragmentHeight=_fontDefaultLineHeight;
+    float    attachmentAscender=0;
 
         float wantedHeight = MAX(proposedRect.size.height, fragmentHeight);
         _scanRect.size.height = wantedHeight;
@@ -236,10 +237,11 @@ static void loadGlyphAndCharacterCacheForLocation(NSTypesetter_concrete *self,NS
                         id <NSTextAttachmentCell> cell=[attachment attachmentCell];
                         NSSize                    size=[cell cellSize];
 
-                        fragmentHeight=size.height;
-                        glyphAdvance=_positionOfGlyph(_font,NULL,NSNullGlyph,_previousGlyph,&isNominal).x;
-                        glyphMaxWidth=size.width;
-                        _previousGlyph=NSNullGlyph;
+                        // the attachment stands on the baseline, what the font has below it stays
+                        attachmentAscender=MAX(attachmentAscender,size.height);
+                        fragmentHeight=MAX(fragmentHeight,size.height+_fontDefaultLineHeight-_fontAscender);
+                        glyphAdvance=_positionOfGlyph(_font,NULL,NSNullGlyph,_previousGlyph,&isNominal).x+size.width;
+                        glyph=NSNullGlyph;
                 } else {
             if(glyph==NSControlGlyph){
 #if DEBUG_GETLINEFRAGMENTRECT
@@ -504,7 +506,7 @@ static void loadGlyphAndCharacterCacheForLocation(NSTypesetter_concrete *self,NS
             NSLog(@"setting the fragment");
 #endif
                         [_glyphRangesInLine addRange:fragmentRange];
-                        _maxAscender=MAX(_maxAscender,_fontAscender);
+                        _maxAscender=MAX(MAX(_maxAscender,_fontAscender),attachmentAscender);
                         [_layoutManager setTextContainer:_container forGlyphRange:fragmentRange];
                         fragmentRect=_scanRect;
                         fragmentRect.size.width=fragmentWidth;

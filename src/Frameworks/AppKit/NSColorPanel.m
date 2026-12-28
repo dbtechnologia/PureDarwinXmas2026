@@ -7,6 +7,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <sys/param.h>
+#import <objc/runtime.h>
 #import <AppKit/AppKit.h>
 #import <AppKit/NSColorPickerColorList.h>
 #import <AppKit/NSColorPickerSliders.h>
@@ -21,10 +22,18 @@ NSString * const NSColorPanelColorDidChangeNotification=@"NSColorPanelColorDidCh
 
 @end
 
+// NSFontPanel.m
+@interface NSPanel (PDAccessoryView)
+-(void)_pdReplaceAccessoryView:(NSView *)old with:(NSView *)view;
+@end
+
+static char accessoryViewKey;
+
 @implementation NSColorPanel
 
 static NSColorPanel *_colorPanel=nil;
 static NSUInteger    _pickerMask=0;
+static NSInteger     _pickerMode=-1;
 
 +(void)setColorPanel:(NSColorPanel *)colorPanel {
    [_colorPanel release];
@@ -55,7 +64,8 @@ static NSUInteger    _pickerMask=0;
 }
 
 + (void)setPickerMode:(NSColorPanelMode)mode {
-   NSUnimplementedMethod();
+   _pickerMode=mode;
+   [_colorPanel setMode:mode];
 }
 
 +(BOOL)dragColor:(NSColor *)color withEvent:(NSEvent *)event fromView:(NSView *)view {
@@ -130,6 +140,8 @@ static NSUInteger    _pickerMask=0;
 
    [colorPickersMatrix selectCellAtRow:0 column:0];
    [self swapInNewView:colorPickersMatrix];
+   if(_pickerMode>=0)
+    [self setMode:_pickerMode];
 
    [opacityTitle setHidden:YES];
    [opacitySlider setHidden:YES];
@@ -162,8 +174,7 @@ static NSUInteger    _pickerMask=0;
 }
 
 -(NSView *)accessoryView {
-   NSUnimplementedMethod();
-   return nil;
+   return objc_getAssociatedObject(self,&accessoryViewKey);
 }
 
 -(void)setColorButtonClicked:sender {
@@ -217,7 +228,10 @@ static NSUInteger    _pickerMask=0;
 }
 
 -(void)setAccessoryView:(NSView *)view {
-   NSUnimplementedMethod();
+   [view retain];
+   [self _pdReplaceAccessoryView:[self accessoryView] with:view];
+   objc_setAssociatedObject(self,&accessoryViewKey,view,OBJC_ASSOCIATION_RETAIN);
+   [view release];
 }
 
 -(void)setAction:(SEL)action {
@@ -229,11 +243,11 @@ static NSUInteger    _pickerMask=0;
 }
 
 -(void)attachColorList:(NSColorList *)colorList {
-   NSUnimplementedMethod();
+   [_colorPickers makeObjectsPerformSelector:@selector(attachColorList:) withObject:colorList];
 }
 
 -(void)detachColorList:(NSColorList *)colorList {
-   NSUnimplementedMethod();
+   [_colorPickers makeObjectsPerformSelector:@selector(detachColorList:) withObject:colorList];
 }
 
 -(void)_alphaChanged:sender {

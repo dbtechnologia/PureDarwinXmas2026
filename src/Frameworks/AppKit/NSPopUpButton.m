@@ -101,10 +101,6 @@ static NSString * const NSPopUpButtonBindingObservationContext=@"NSPopUpButtonBi
    return [_cell titleOfSelectedItem];
 }
 
--(NSInteger)selectedTag {
-   return [_cell tag];
-}
-
 -(NSInteger)indexOfSelectedItem {
    return [_cell indexOfSelectedItem];
 }

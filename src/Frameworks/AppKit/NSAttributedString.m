@@ -7,6 +7,13 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSAttributedString.h>
+#import <AppKit/NSFontManager.h>
+#import <Foundation/NSFileWrapper.h>
+#import <AppKit/NSPasteboard.h>
+#import <AppKit/NSTextTableBlock.h>
+#import <AppKit/NSTextTable.h>
+#import <AppKit/NSTextBlock.h>
+#import <AppKit/NSTextList.h>
 #import <AppKit/NSFont.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSParagraphStyle.h>
@@ -54,6 +61,158 @@ NSAttributedStringDocumentReadingOptionKey const NSDocumentTypeDocumentOption=@"
 NSAttributedStringDocumentReadingOptionKey const NSCharacterEncodingDocumentOption=@"CharacterEncoding";
 NSString * const NSSpellingStateAttributeName=@"NSSpellingStateAttributeName"; // temporary attribute
 
+// the character an entity such as &amp; or &#8364; stands for, 0 when it is not known
+static unsigned entityNamed(NSString *name) {
+   static const struct { const char *name; unsigned character; } known[]={
+    {"amp",'&'},{"lt",'<'},{"gt",'>'},{"quot",'"'},{"apos",'\''},{"nbsp",0xA0},{"copy",0xA9},{"reg",0xAE},{"trade",0x2122},
+    {"hellip",0x2026},{"ndash",0x2013},{"mdash",0x2014},{"lsquo",0x2018},{"rsquo",0x2019},{"ldquo",0x201C},{"rdquo",0x201D},
+    {"bull",0x2022},{"middot",0xB7},{"laquo",0xAB},{"raquo",0xBB},{"euro",0x20AC},{"deg",0xB0},{"times",0xD7}
+   };
+   unsigned i,value=0;
+
+   if([name hasPrefix:@"#x"] || [name hasPrefix:@"#X"]){
+    [[NSScanner scannerWithString:[name substringFromIndex:2]] scanHexInt:&value];
+    return value;
+   }
+   if([name hasPrefix:@"#"])
+    return (unsigned)MAX([[name substringFromIndex:1] intValue],0);
+   for(i=0;i<sizeof(known)/sizeof(known[0]);i++)
+    if([name isEqualToString:[NSString stringWithUTF8String:known[i].name]])
+     return known[i].character;
+   return 0;
+}
+
+static void appendCharacter(NSMutableString *result,unsigned character) {
+   unichar units[2]={ (unichar)character,0 };
+
+   if(character>0xFFFF && character<=0x10FFFF){
+    units[0]=(unichar)(0xD800+((character-0x10000)>>10));
+    units[1]=(unichar)(0xDC00+((character-0x10000)&0x3FF));
+    [result appendString:[NSString stringWithCharacters:units length:2]];
+   }
+   else
+    [result appendString:[NSString stringWithCharacters:units length:1]];
+}
+
+// the text of an HTML page with its line breaks, bold, italic, underline and links. No style sheets, tables or pictures
+static NSAttributedString *stringFromHTML(NSString *html) {
+   static NSString *const blocks=@" p div br h1 h2 h3 h4 h5 h6 li ul ol tr table blockquote pre title hr ";
+   NSMutableAttributedString *result=[[[NSMutableAttributedString alloc] init] autorelease];
+   NSCharacterSet *white=[NSCharacterSet whitespaceAndNewlineCharacterSet];
+   NSMutableString *run=[NSMutableString string];
+   NSString  *link=nil;
+   NSUInteger at=0,length=[html length];
+   int        bold=0,italic=0,underline=0,pre=0,heading=0;
+   BOOL       space=YES;
+
+   while(at<=length){
+    unichar  c=at<length?[html characterAtIndex:at]:'<';
+    NSRange  end;
+    NSString *tag,*name;
+    BOOL      closing;
+
+    if(c=='&'){
+     end=[html rangeOfString:@";" options:0 range:NSMakeRange(at,MIN(length-at,(NSUInteger)12))];
+     unsigned character=end.length?entityNamed([html substringWithRange:NSMakeRange(at+1,end.location-at-1)]):0;
+
+     if(character!=0){
+      appendCharacter(run,character);
+      at=NSMaxRange(end);
+      space=NO;
+      continue;
+     }
+    }
+    if(c!='<'){
+     if(!pre && [white characterIsMember:c]){
+      if(!space)
+       [run appendString:@" "];
+      space=YES;
+     }
+     else {
+      appendCharacter(run,c);
+      space=NO;
+     }
+     at++;
+     continue;
+    }
+
+    // a tag ends the run of text that has the same attributes
+    if([run length]>0){
+     NSMutableDictionary *attributes=[NSMutableDictionary dictionary];
+     NSFont *font=[NSFont userFontOfSize:heading?MAX(24-3*heading,12):0];
+
+     if(bold || heading)
+      font=[[NSFontManager sharedFontManager] convertFont:font toHaveTrait:NSBoldFontMask];
+     if(italic)
+      font=[[NSFontManager sharedFontManager] convertFont:font toHaveTrait:NSItalicFontMask];
+     if(font!=nil)
+      [attributes setObject:font forKey:NSFontAttributeName];
+     if(underline || link!=nil)
+      [attributes setObject:[NSNumber numberWithInteger:NSUnderlineStyleSingle] forKey:NSUnderlineStyleAttributeName];
+     if(link!=nil)
+      [attributes setObject:link forKey:NSLinkAttributeName];
+     [result appendAttributedString:[[[NSAttributedString alloc] initWithString:run attributes:attributes] autorelease]];
+     [run setString:@""];
+    }
+    if(at>=length)
+     break;
+    if([html rangeOfString:@"<!--" options:NSAnchoredSearch range:NSMakeRange(at,length-at)].length){
+     end=[html rangeOfString:@"-->" options:0 range:NSMakeRange(at,length-at)];
+     at=end.length?NSMaxRange(end):length;
+     continue;
+    }
+    end=[html rangeOfString:@">" options:0 range:NSMakeRange(at,length-at)];
+    if(end.length==0)
+     break;
+    tag=[html substringWithRange:NSMakeRange(at+1,end.location-at-1)];
+    at=NSMaxRange(end);
+    closing=[tag hasPrefix:@"/"];
+    name=closing?[tag substringFromIndex:1]:tag;
+    end=[name rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@" /\t\r\n"]];
+    if(end.length)
+     name=[name substringToIndex:end.location];
+    name=[name lowercaseString];
+
+    if([name isEqualToString:@"script"] || [name isEqualToString:@"style"]){
+     if(!closing){
+      end=[html rangeOfString:[@"</" stringByAppendingString:name] options:NSCaseInsensitiveSearch range:NSMakeRange(at,length-at)];
+      at=end.length?end.location:length;
+     }
+    }
+    else if([name isEqualToString:@"b"] || [name isEqualToString:@"strong"])
+     bold=MAX(bold+(closing?-1:1),0);
+    else if([name isEqualToString:@"i"] || [name isEqualToString:@"em"])
+     italic=MAX(italic+(closing?-1:1),0);
+    else if([name isEqualToString:@"u"])
+     underline=MAX(underline+(closing?-1:1),0);
+    else if([name isEqualToString:@"a"]){
+     link=nil;
+     end=[tag rangeOfString:@"href=" options:NSCaseInsensitiveSearch];
+     if(!closing && end.length && NSMaxRange(end)<[tag length]){
+      unichar   quote=[tag characterAtIndex:NSMaxRange(end)];
+      NSString *rest=[tag substringFromIndex:NSMaxRange(end)];
+
+      if(quote=='"' || quote=='\'')
+       link=[[[rest substringFromIndex:1] componentsSeparatedByString:[NSString stringWithCharacters:&quote length:1]] objectAtIndex:0];
+      else
+       link=[[rest componentsSeparatedByString:@" "] objectAtIndex:0];
+     }
+    }
+    else if([blocks rangeOfString:[NSString stringWithFormat:@" %@ ",name]].length){
+     if([name isEqualToString:@"pre"])
+      pre=!closing;
+     if([name length]==2 && [name hasPrefix:@"h"] && ![name isEqualToString:@"hr"])
+      heading=closing?0:[[name substringFromIndex:1] intValue];
+     if([result length]>0 && ([name isEqualToString:@"br"] || ![[result string] hasSuffix:@"\n"]))
+      [run appendString:@"\n"];
+     if([name isEqualToString:@"li"] && !closing)
+      [run appendFormat:@"%C ",(unichar)0x2022];
+     space=YES;
+    }
+   }
+   return result;
+}
+
 @implementation NSAttributedString(NSAttributedString_AppKit)
 
 #pragma mark -
@@ -78,24 +237,37 @@ NSString * const NSSpellingStateAttributeName=@"NSSpellingStateAttributeName"; /
    return [self initWithAttributedString:text];
 }
 
+// no reader for the binary format of Word, the text is refused as an unreadable file is
 -initWithDocFormat:(NSData *)werd documentAttributes:(NSDictionary **)attributes {
-   NSUnimplementedMethod();
+   [self release];
    return nil;
 }
 
 -initWithHTML:(NSData *)html baseURL:(NSURL *)url documentAttributes:(NSDictionary **)attributes {
-   NSUnimplementedMethod();
-   return nil;
+   return [self initWithHTML:html options:nil documentAttributes:attributes];
 }
 
 -initWithHTML:(NSData *)html documentAttributes:(NSDictionary **)attributes {
-   NSUnimplementedMethod();
-   return nil;
+   return [self initWithHTML:html options:nil documentAttributes:attributes];
 }
 
 -initWithHTML:(NSData *)html options:(NSDictionary *)options documentAttributes:(NSDictionary **)attributes {
-   NSUnimplementedMethod();
-   return nil;
+   NSNumber *encoding=[options objectForKey:NSCharacterEncodingDocumentOption];
+   NSString *text=nil;
+
+   if(encoding!=nil)
+    text=[[[NSString alloc] initWithData:html encoding:[encoding unsignedIntegerValue]] autorelease];
+   if(text==nil)
+    text=[[[NSString alloc] initWithData:html encoding:NSUTF8StringEncoding] autorelease];
+   if(text==nil)
+    text=[[[NSString alloc] initWithData:html encoding:NSWindowsCP1252StringEncoding] autorelease];
+   if(html==nil || text==nil){
+    [self release];
+    return nil;
+   }
+   if(attributes!=NULL)
+    *attributes=[NSDictionary dictionaryWithObject:NSHTMLTextDocumentType forKey:NSDocumentTypeDocumentAttribute];
+   return [self initWithAttributedString:stringFromHTML(text)];
 }
 
 -initWithPath:(NSString *)path documentAttributes:(NSDictionary **)attributes {
@@ -117,13 +289,36 @@ NSString * const NSSpellingStateAttributeName=@"NSSpellingStateAttributeName"; /
 }
 
 -initWithRTFD:(NSData *)rtfd documentAttributes:(NSDictionary **)attributes {
-   NSUnimplementedMethod();
-   return nil;
+   // the flattened form only exists for wrappers made here, RTFDFromRange: writes plain RTF
+   return [self initWithRTF:rtfd documentAttributes:attributes];
 }
 
 -initWithRTFDFileWrapper:(NSFileWrapper *)wrapper documentAttributes:(NSDictionary **)attributes {
-   NSUnimplementedMethod();
-   return nil;
+   NSString *directory;
+   NSAttributedString *text=nil;
+
+   if([wrapper isRegularFile])
+    return [self initWithRTF:[wrapper regularFileContents] documentAttributes:attributes];
+
+   // the reader finds pictures by path
+   directory=[NSTemporaryDirectory() stringByAppendingPathComponent:[[[NSProcessInfo processInfo] globallyUniqueString] stringByAppendingPathExtension:@"rtfd"]];
+   if([wrapper writeToFile:directory atomically:NO updateFilenames:NO])
+    text=[NSRichTextReader attributedStringWithContentsOfFile:directory];
+   // a wrapper reads its file when it is first asked, which has to be before the file goes away
+   for(NSUInteger at=0;at<[text length];){
+    NSRange        range;
+    NSFileWrapper *file=[[text attribute:NSAttachmentAttributeName atIndex:at effectiveRange:&range] fileWrapper];
+
+    if([file isRegularFile])
+     [file regularFileContents];
+    at=NSMaxRange(range);
+   }
+   [[NSFileManager defaultManager] removeItemAtPath:directory error:NULL];
+   if(text==nil){
+    [self release];
+    return nil;
+   }
+   return [self initWithAttributedString:text];
 }
 
 -initWithURL:(NSURL *)url documentAttributes:(NSDictionary **)attributes {
@@ -144,18 +339,29 @@ NSString * const NSSpellingStateAttributeName=@"NSSpellingStateAttributeName"; /
 #pragma mark Retrieving Font Attribute Information
 
 -(BOOL)containsAttachments {
-	NSUnimplementedMethod();
-	return NO;
+	unichar attachment=NSAttachmentCharacter;
+
+	return [[self string] rangeOfString:[NSString stringWithCharacters:&attachment length:1]].length>0;
 }
 
 -(NSDictionary *)fontAttributesInRange:(NSRange)range {
-	NSUnimplementedMethod();
-	return nil;
+	NSMutableDictionary *result;
+
+	if(range.length==0 || range.location>=[self length])
+		return [NSDictionary dictionary];
+	// everything but what belongs to the paragraph or to an attachment
+	result=[[[self attributesAtIndex:range.location effectiveRange:NULL] mutableCopy] autorelease];
+	[result removeObjectForKey:NSParagraphStyleAttributeName];
+	[result removeObjectForKey:NSAttachmentAttributeName];
+	return result;
 }
 
 -(NSDictionary *)rulerAttributesInRange:(NSRange)range {
-	NSUnimplementedMethod();
-	return nil;
+	id style=nil;
+
+	if(range.length>0 && range.location<[self length])
+		style=[self attribute:NSParagraphStyleAttributeName atIndex:range.location effectiveRange:NULL];
+	return style!=nil?[NSDictionary dictionaryWithObject:style forKey:NSParagraphStyleAttributeName]:[NSDictionary dictionary];
 }
 
 #pragma mark -
@@ -196,13 +402,24 @@ NSString * const NSSpellingStateAttributeName=@"NSSpellingStateAttributeName"; /
 }
 
 -(NSUInteger)lineBreakBeforeIndex:(NSUInteger)index withinRange:(NSRange)range {
-	NSUnimplementedMethod();
-	return 0;
+	NSString	   *string=[self string];
+	NSCharacterSet *white=[NSCharacterSet whitespaceAndNewlineCharacterSet];
+	NSUInteger	  at=MIN(index,[string length]);
+
+	// a line may start after white space or a hyphen
+	while(at>range.location){
+		unichar before=[string characterAtIndex:at-1];
+
+		if((before=='-' || [white characterIsMember:before]) && (at==[string length] || ![white characterIsMember:[string characterAtIndex:at]]))
+			return at;
+		at--;
+	}
+	return NSNotFound;
 }
 
 -(NSUInteger)lineBreakByHyphenatingBeforeIndex:(NSUInteger)index withinRange:(NSRange)range {
-	NSUnimplementedMethod();
-	return 0;
+	// there are no hyphenation dictionaries
+	return NSNotFound;
 }
 
 /* as usual, the documentation says one thing and the system behaves differently, this is the way i think it should work... (dwy 5/11/2003) */
@@ -282,32 +499,81 @@ NSString * const NSSpellingStateAttributeName=@"NSSpellingStateAttributeName"; /
 #pragma mark -
 #pragma mark Calculating Ranges
 
+// the paragraphs around index that have object in the paragraph style's array, given by key
+-(NSRange)_pdRangeOf:object key:(NSString *)key atIndex:(NSUInteger)index {
+   NSString  *string=[self string];
+   NSUInteger length=[string length];
+   NSRange    result,next;
+
+   if(index>=length || object==nil)
+    return NSMakeRange(NSNotFound,0);
+   next=result=[string paragraphRangeForRange:NSMakeRange(index,0)];
+   if(![self _pdParagraph:next.location has:object key:key])
+    return NSMakeRange(NSNotFound,0);
+   while(result.location>0){
+    next=[string paragraphRangeForRange:NSMakeRange(result.location-1,0)];
+    if(![self _pdParagraph:next.location has:object key:key])
+     break;
+    result=NSUnionRange(result,next);
+   }
+   while(NSMaxRange(result)<length){
+    next=[string paragraphRangeForRange:NSMakeRange(NSMaxRange(result),0)];
+    if(![self _pdParagraph:next.location has:object key:key])
+     break;
+    result=NSUnionRange(result,next);
+   }
+   return result;
+}
+
+-(BOOL)_pdParagraph:(NSUInteger)location has:object key:(NSString *)key {
+   NSParagraphStyle *style=[self attribute:NSParagraphStyleAttributeName atIndex:location effectiveRange:NULL];
+
+   if(![key isEqualToString:@"table"])
+    return [[style valueForKey:key] indexOfObjectIdenticalTo:object]!=NSNotFound && [style valueForKey:key]!=nil;
+   for(NSTextBlock *block in [style textBlocks])
+    if([block isKindOfClass:[NSTextTableBlock class]] && [(NSTextTableBlock *)block table]==object)
+     return YES;
+   return NO;
+}
+
 -(NSInteger)itemNumberInTextList:(NSTextList *)list atIndex:(NSUInteger)index {
-   NSUnimplementedMethod();
-   return 0;
+   NSRange    range=[self rangeOfTextList:list atIndex:index],paragraph;
+   NSUInteger at;
+   NSInteger  result=0;
+
+   if(range.location==NSNotFound)
+    return 0;
+   // items of a list inside this one do not count
+   for(at=range.location;at<NSMaxRange(range) && at<=index;at=NSMaxRange(paragraph)){
+    NSArray *lists=[[self attribute:NSParagraphStyleAttributeName atIndex:at effectiveRange:NULL] textLists];
+
+    paragraph=[[self string] paragraphRangeForRange:NSMakeRange(at,0)];
+    if([lists lastObject]==list)
+     result++;
+   }
+   return result;
 }
 
 -(NSRange)rangeOfTextBlock:(NSTextBlock *)block atIndex:(NSUInteger)index {
-   NSUnimplementedMethod();
-   return NSMakeRange(0,0);
+   return [self _pdRangeOf:block key:@"textBlocks" atIndex:index];
 }
 
 -(NSRange)rangeOfTextList:(NSTextList *)list atIndex:(NSUInteger)index {
-   NSUnimplementedMethod();
-   return NSMakeRange(0,0);
+   return [self _pdRangeOf:list key:@"textLists" atIndex:index];
 }
 
 -(NSRange)rangeOfTextTable:(NSTextTable *)table atIndex:(NSUInteger)index {
-   NSUnimplementedMethod();
-   return NSMakeRange(0,0);
+   return [self _pdRangeOf:table key:@"table" atIndex:index];
 }
 
 #pragma mark -
 #pragma mark Generating Data
 
 -(NSFileWrapper *)RTFDFileWrapperFromRange:(NSRange)range documentAttributes:(NSDictionary *)attributes {
-   NSUnimplementedMethod();
-   return nil;
+   NSMutableDictionary *type=[NSMutableDictionary dictionaryWithDictionary:attributes!=nil?attributes:[NSDictionary dictionary]];
+
+   [type setObject:NSRTFDTextDocumentType forKey:NSDocumentTypeDocumentAttribute];
+   return [self fileWrapperFromRange:range documentAttributes:type error:NULL];
 }
 
 -(NSData *)RTFDFromRange:(NSRange)range documentAttributes:(NSDictionary *)attributes {
@@ -337,8 +603,7 @@ NSString * const NSSpellingStateAttributeName=@"NSSpellingStateAttributeName"; /
 }
 
 -(NSData *)docFormatFromRange:(NSRange)range documentAttributes:(NSDictionary *)attributes {
-   NSUnimplementedMethod();
-   return 0;
+   return nil;
 }
 
 // RTFD is a directory holding TXT.rtf, every other type a single file
@@ -358,28 +623,6 @@ NSString * const NSSpellingStateAttributeName=@"NSSpellingStateAttributeName"; /
 }
 
 #pragma mark -
-#pragma mark Drawing the string
-
-- (void)drawAtPoint:(NSPoint)point
-{
-	NSStringDrawer* drawer = [NSStringDrawer sharedStringDrawer];
-	[drawer drawAttributedString: self atPoint: point inSize: NSZeroSize];
-}
-
-- (void)drawInRect:(NSRect)rect
-{
-	NSStringDrawer* drawer = [NSStringDrawer sharedStringDrawer];
-	[drawer drawAttributedString: self inRect: rect];
-}
-
-- (NSSize)size
-{
-	NSStringDrawer* drawer = [NSStringDrawer sharedStringDrawer];
-	NSSize size = [drawer sizeOfAttributedString: self inSize:NSZeroSize];
-	return size;
-}
-
-#pragma mark -
 #pragma mark Getting the Bounding Rectangle of Rendered Strings
 
 #pragma mark -
@@ -387,37 +630,31 @@ NSString * const NSSpellingStateAttributeName=@"NSSpellingStateAttributeName"; /
 
 + (NSArray*)textTypes
 {
-	NSUnimplementedMethod();
-	return nil;
+	return [NSArray arrayWithObjects:@"public.plain-text",@"public.rtf",@"com.apple.rtfd",@"public.html",nil];
 }
 
 + (NSArray*)textUnfilteredTypes
 {
-	NSUnimplementedMethod();
-	return nil;
+	return [self textTypes];
 }
 
 #pragma mark -
 #pragma mark Deprecated in 10.5
 
 +(NSArray *)textFileTypes {
-	NSUnimplementedMethod();
-	return nil;
+	return [NSArray arrayWithObjects:@"txt",@"text",@"rtf",@"rtfd",@"html",@"htm",nil];
 }
 
 +(NSArray *)textPasteboardTypes {
-	NSUnimplementedMethod();
-	return nil;
+	return [NSArray arrayWithObjects:NSStringPboardType,NSRTFPboardType,NSRTFDPboardType,NSHTMLPboardType,nil];
 }
 
 +(NSArray *)textUnfilteredFileTypes {
-	NSUnimplementedMethod();
-	return nil;
+	return [self textFileTypes];
 }
 
 +(NSArray *)textUnfilteredPasteboardTypes {
-	NSUnimplementedMethod();
-	return nil;
+	return [self textPasteboardTypes];
 }
 
 

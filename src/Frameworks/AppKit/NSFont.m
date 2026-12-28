@@ -9,6 +9,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #include <math.h>
 #import <sys/param.h>
+#import <Foundation/NSAffineTransform.h>
+#import <Foundation/NSUserDefaults.h>
 #import <AppKit/NSFont.h>
 #import <AppKit/NSFontManager.h>
 #import <AppKit/NSAttributedString.h>
@@ -102,6 +104,31 @@ const CGFloat *NSFontIdentityMatrix = identityMatrix;
 -(CGAffineTransform)_ctMatrix;
 -(CGRect)boundingRect;
 @end
+
+// what setUserFont: and setUserFixedPitchFont: left in the preferences, size 0 asks for the size kept there
+static NSFont *preferredFont(NSString *key,NSString *sizeKey,CGFloat *size) {
+   NSUserDefaults *defaults=[NSUserDefaults standardUserDefaults];
+   NSString       *name=[defaults stringForKey:key];
+
+   if(*size==0){
+    *size=[defaults floatForKey:sizeKey];
+    if(*size<=0)
+     *size=12;
+   }
+   return [name length]>0?[NSFont fontWithName:name size:*size]:nil;
+}
+
+static void setPreferredFont(NSFont *font,NSString *key,NSString *sizeKey) {
+   NSUserDefaults *defaults=[NSUserDefaults standardUserDefaults];
+
+   if(font==nil){
+    [defaults removeObjectForKey:key];
+    [defaults removeObjectForKey:sizeKey];
+    return;
+   }
+   [defaults setObject:[font fontName] forKey:key];
+   [defaults setFloat:[font pointSize] forKey:sizeKey];
+}
 
 @implementation NSFont
 
@@ -360,27 +387,32 @@ static NSLock *_cacheLock=nil;
  * callers store the result straight into attribute dictionaries. */
 +(NSFont *)userFontOfSize:(CGFloat)size {
    // the user font is the Helvetica stand-in, the UI font only stands in when it is not installed
-   NSFont *standIn=[self fontWithName:@"Helvetica" size:(size==0)?12.0:size];
+   NSFont *preferred=preferredFont(@"NSFont",@"NSFontSize",&size);
+   NSFont *standIn=preferred!=nil?preferred:[self fontWithName:@"Helvetica" size:size];
 
    if(standIn!=nil)
     return standIn;
-   return [self _uiFontOfType:kCTFontApplicationFontType size:(size==0)?12.0:size
+   return [self _uiFontOfType:kCTFontApplicationFontType size:size
                  fallbackName:@"Inter-Regular"];
 }
 
 // the application font is proportional, so asking for it here gave text views a non-monospace face
 +(NSFont *)userFixedPitchFontOfSize:(CGFloat)size {
+   NSFont *preferred=preferredFont(@"NSFixedPitchFont",@"NSFixedPitchFontSize",&size);
+
+   if(preferred!=nil)
+    return preferred;
    return [self _uiFontOfType:kCTFontUserFixedPitchFontType
-                         size:(size==0)?12.0:size
+                         size:size
                  fallbackName:@"DejaVu Sans Mono"];
 }
 
 +(void)setUserFont:(NSFont *)value {
-   NSUnimplementedMethod();
+   setPreferredFont(value,@"NSFont",@"NSFontSize");
 }
 
 +(void)setUserFixedPitchFont:(NSFont *)value {
-   NSUnimplementedMethod();
+   setPreferredFont(value,@"NSFixedPitchFont",@"NSFixedPitchFontSize");
 }
 
 +(NSArray *)preferredFontNames
@@ -545,8 +577,13 @@ static NSLock *_cacheLock=nil;
 }
 
 +(NSFont *)fontWithDescriptor:(NSFontDescriptor *)descriptor size:(CGFloat)size textTransform:(NSAffineTransform *)transform {
-   NSUnimplementedMethod();
-   return 0;
+   NSAffineTransformStruct matrix;
+
+   if(transform==nil)
+    return [self fontWithDescriptor:descriptor size:size];
+   // the scale is applied, a slant or rotation is not
+   matrix=[transform transformStruct];
+   return [self fontWithDescriptor:descriptor size:(size==0?1:size)*fabs(matrix.m22)];
 }
 
 -copyWithZone:(NSZone *)zone {

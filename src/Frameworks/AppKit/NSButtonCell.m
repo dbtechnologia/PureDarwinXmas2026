@@ -412,7 +412,7 @@ static const float kImageMargin = 2.;
 }
 
 -(void)setAttributedAlternateTitle:(NSAttributedString *)title {
-   NSUnimplementedMethod();
+   [self setAlternateTitle:[title string]];
 }
 
 -(void)setHighlightsBy:(NSUInteger)type {
@@ -1609,11 +1609,11 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize,NSSize frameSize,NSIma
 }
 
 -(void)mouseEntered:(NSEvent *)event {
-   NSUnimplementedMethod();
+   [_controlView setNeedsDisplay:YES];
 }
 
 -(void)mouseExited:(NSEvent *)event {
-   NSUnimplementedMethod();
+   [_controlView setNeedsDisplay:YES];
 }
 
 @end

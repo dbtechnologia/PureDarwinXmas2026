@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <libproc.h>
 #include <signal.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/sysctl.h>
 #include <unistd.h>
@@ -47,6 +48,63 @@ static NSDate *launchDateForPid(pid_t pid)
     if (sysctl(mib, 4, &info, &len, NULL, 0) != 0 || len == 0)
         return nil;
     return [NSDate dateWithTimeIntervalSince1970:info.kp_proc.p_starttime.tv_sec + info.kp_proc.p_starttime.tv_usec / 1e6];
+#endif
+}
+
+#if defined(__APPLE__)
+// notify(3) from libSystem. The names and bits are NSApplication.m's, every AppKit application has a name of its own
+// whose state holds what it tells about itself and, while one is on its way, a command
+extern uint32_t notify_register_check(const char *name, int *out_token);
+extern uint32_t notify_set_state(int token, uint64_t state64);
+extern uint32_t notify_get_state(int token, uint64_t *state64);
+extern uint32_t notify_post(const char *name);
+extern uint32_t notify_cancel(int token);
+
+static uint64_t notifyState(const char *name)
+{
+    uint64_t state = 0;
+    int token;
+
+    if (notify_register_check(name, &token) != 0)
+        return 0;
+    notify_get_state(token, &state);
+    notify_cancel(token);
+    return state;
+}
+#endif
+
+enum { PDCommandActivate = 1, PDCommandHide, PDCommandUnhide, PDCommandQuit, PDStateListening = 0x100, PDStateHidden = 0x200, PDStatePolicyShift = 10 };
+
+static uint64_t applicationState(pid_t pid)
+{
+#if defined(__APPLE__)
+    char name[64];
+
+    snprintf(name, sizeof(name), "org.puredarwin.appkit.app.%d", pid);
+    return notifyState(name);
+#else
+    return 0;
+#endif
+}
+
+// NO when the process is not an AppKit application that takes commands
+static BOOL sendCommand(pid_t pid, uint64_t command)
+{
+#if defined(__APPLE__)
+    char name[64];
+    uint64_t state = 0;
+    BOOL sent = NO;
+    int token;
+
+    snprintf(name, sizeof(name), "org.puredarwin.appkit.app.%d", pid);
+    if (notify_register_check(name, &token) != 0)
+        return NO;
+    if (notify_get_state(token, &state) == 0 && (state & PDStateListening))
+        sent = notify_set_state(token, (state & ~(uint64_t)0xFF) | command) == 0 && notify_post(name) == 0;
+    notify_cancel(token);
+    return sent;
+#else
+    return NO;
 #endif
 }
 
@@ -203,17 +261,36 @@ static NSDate *launchDateForPid(pid_t pid)
 {
     if ([self _isSelf] && NSApp != nil)
         return [NSApp activationPolicy];
+    uint64_t state = applicationState(_pid);
+    if (state & PDStateListening)
+        return (NSApplicationActivationPolicy)((state >> PDStatePolicyShift) & 3);
     return _bundleURL ? NSApplicationActivationPolicyRegular : NSApplicationActivationPolicyProhibited;
+}
+
+// the process that said it is active last, 0 when it has left
++ (pid_t)_pdActivePid
+{
+    if ([NSApp isActive])
+        return getpid();
+#if defined(__APPLE__)
+    pid_t pid = (pid_t)notifyState("org.puredarwin.appkit.active");
+
+    return pid > 0 && pid != getpid() && (kill(pid, 0) == 0 || errno == EPERM) ? pid : 0;
+#else
+    return 0;
+#endif
 }
 
 - (BOOL)isActive
 {
-    return [self _isSelf] && [NSApp isActive];
+    return [[self class] _pdActivePid] == _pid;
 }
 
 - (BOOL)isHidden
 {
-    return [self _isSelf] && [NSApp isHidden];
+    if ([self _isSelf])
+        return [NSApp isHidden];
+    return (applicationState(_pid) & PDStateHidden) != 0;
 }
 
 - (BOOL)isTerminated
@@ -231,11 +308,11 @@ static NSDate *launchDateForPid(pid_t pid)
     return [self isActive];
 }
 
-// only this process can be brought forward from here, another app owns its own windows
+// another application raises its own windows when it is asked to
 - (BOOL)activateWithOptions:(NSApplicationActivationOptions)options
 {
     if (![self _isSelf])
-        return NO;
+        return sendCommand(_pid, PDCommandActivate);
     [NSApp activateIgnoringOtherApps:(options & NSApplicationActivateIgnoringOtherApps) != 0];
     return YES;
 }
@@ -253,7 +330,7 @@ static NSDate *launchDateForPid(pid_t pid)
 - (BOOL)hide
 {
     if (![self _isSelf])
-        return NO;
+        return sendCommand(_pid, PDCommandHide);
     [NSApp hide:nil];
     return YES;
 }
@@ -261,7 +338,7 @@ static NSDate *launchDateForPid(pid_t pid)
 - (BOOL)unhide
 {
     if (![self _isSelf])
-        return NO;
+        return sendCommand(_pid, PDCommandUnhide);
     [NSApp unhide:nil];
     return YES;
 }
@@ -272,7 +349,8 @@ static NSDate *launchDateForPid(pid_t pid)
         [NSApp terminate:nil];
         return YES;
     }
-    return kill(_pid, SIGTERM) == 0;
+    // as if its Quit item was picked, so it can ask about unsaved documents
+    return sendCommand(_pid, PDCommandQuit) || kill(_pid, SIGTERM) == 0;
 }
 
 - (BOOL)forceTerminate

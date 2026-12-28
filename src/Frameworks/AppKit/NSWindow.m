@@ -325,8 +325,18 @@ static BOOL _allowsAutomaticWindowTabbing=YES;
    _allowsAutomaticWindowTabbing=value;
 }
 
+// NSAppKitAdditions.m
+extern NSString *const NSWindowWillBeginSheetNotification;
+extern NSString *const NSWindowDidEndSheetNotification;
+
 +(void)removeFrameUsingName:(NSString *)name {
-   NSUnimplementedMethod();
+   // a frame is kept for each screen the window was on
+   NSUserDefaults *defaults=[NSUserDefaults standardUserDefaults];
+   NSString       *prefix=[NSString stringWithFormat:@"NSWindow frame %@ {",name];
+
+   for(NSString *key in [[defaults dictionaryRepresentation] allKeys])
+    if([key hasPrefix:prefix])
+     [defaults removeObjectForKey:key];
 }
 
 // a free-standing close, minimize or zoom button for the style mask, as the title bar's are drawn
@@ -334,8 +344,8 @@ static BOOL _allowsAutomaticWindowTabbing=YES;
    return [NSThemeFrame _pdStandaloneButton:button styleMask:styleMask];
 }
 
+// menus redraw themselves
 +(void)menuChanged:(NSMenu *)menu {
-   NSUnimplementedMethod();
 }
 
 -(void)encodeWithCoder:(NSCoder *)coder {
@@ -532,7 +542,7 @@ static NSUInteger PDThemeStyleMask(NSUInteger mask) {
 }
 
 -(NSWindow *)initWithWindowRef:(void *)carbonRef {
-   NSUnimplementedMethod();
+   [self release];
    return nil;
 }
 
@@ -719,8 +729,8 @@ static NSUInteger PDThemeStyleMask(NSUInteger mask) {
     nil];
 }
 
+// there are no Carbon windows
 -(void *)windowRef {
-   NSUnimplementedMethod();
    return NULL;
 }
 
@@ -791,17 +801,15 @@ static NSUInteger PDThemeStyleMask(NSUInteger mask) {
 }
 
 -(NSWindowBackingLocation)preferredBackingLocation {
-   NSUnimplementedMethod();
-   return 0;
+   return NSWindowBackingLocationDefault;
 }
 
+// the window server decides where the surface is
 -(void)setPreferredBackingLocation:(NSWindowBackingLocation)location {
-   NSUnimplementedMethod();
 }
 
 -(NSWindowBackingLocation)backingLocation {
-   NSUnimplementedMethod();
-   return 0;
+   return NSWindowBackingLocationDefault;
 }
 
 -(NSSize)minSize {
@@ -1023,6 +1031,9 @@ static char dockTileKey;
     { NSWindowWillCloseNotification,@selector(windowWillClose:) },
     { NSWindowWillMiniaturizeNotification,@selector(windowWillMiniaturize:) },
     { NSWindowWillMoveNotification,@selector(windowWillMove:) },
+    { NSWindowDidChangeScreenNotification,@selector(windowDidChangeScreen:) },
+    { NSWindowWillBeginSheetNotification,@selector(windowWillBeginSheet:) },
+    { NSWindowDidEndSheetNotification,@selector(windowDidEndSheet:) },
     // SDL waits in a loop until its delegate hears that full screen is reached
     { NSWindowWillEnterFullScreenNotification,@selector(windowWillEnterFullScreen:) },
     { NSWindowDidEnterFullScreenNotification,@selector(windowDidEnterFullScreen:) },
@@ -1238,6 +1249,7 @@ static BOOL _inServerConfigure;
 
     BOOL didSize=NSEqualSizes(newFrame.size,_frame.size)?NO:YES;
     BOOL didMove=NSEqualPoints(newFrame.origin,_frame.origin)?NO:YES;
+    NSRect oldScreen=[self _pdScreenFrame];
 
     _frame=newFrame;
     _makeSureIsOnAScreen=YES;
@@ -1256,6 +1268,7 @@ static BOOL _inServerConfigure;
         [self saveFrameUsingName:_autosaveFrameName];
         [self postNotificationName:NSWindowDidMoveNotification];
     }
+    [self _pdLeftScreen:oldScreen];
 
     // Sync WS to our new geometry & position before redisplaying
     if(tellWS){
@@ -1891,8 +1904,7 @@ static char titlebarBandKey;
 }
 
 -(NSEventModifierFlags)resizeFlags {
-   NSUnimplementedMethod();
-   return 0;
+   return [[NSApp currentEvent] modifierFlags];
 }
 
 -(CGFloat)userSpaceScaleFactor {
@@ -1943,7 +1955,6 @@ static char titlebarBandKey;
 }
 
 -(NSInteger)gState {
-   NSUnimplementedMethod();
    return 0;
 }
 
@@ -2371,6 +2382,16 @@ static char sentSizesKey;
 
 // the compositor placed the window, value is its top left in screen coordinates counted from the top
 // only the local frame changes, telling the server would move it again
+// empty with a single screen, which no window can leave
+-(NSRect)_pdScreenFrame {
+   return [[NSScreen screens] count]>1?[[self screen] frame]:NSZeroRect;
+}
+
+-(void)_pdLeftScreen:(NSRect)old {
+   if(!NSIsEmptyRect(old) && !NSEqualRects(old,[self _pdScreenFrame]))
+    [self postNotificationName:NSWindowDidChangeScreenNotification];
+}
+
 -(void)_serverDidMoveTo:(NSValue *)value {
    NSPoint topLeft=[value pointValue];
    // counted from the top of the display at 0,0, whichever screen the window is on
@@ -2379,8 +2400,10 @@ static char sentSizesKey;
 
    if(NSEqualPoints(origin,_frame.origin))
     return;
+   NSRect oldScreen=[self _pdScreenFrame];
    _frame.origin=origin;
    [self postNotificationName:NSWindowDidMoveNotification];
+   [self _pdLeftScreen:oldScreen];
 }
 
 /* Invoked once the window has become key; call -makeKeyWindow to make it so. */
@@ -2843,16 +2866,15 @@ static int displayingCount;
    // Do nothing
 }
 
+// nothing is cached, what was drawn over is drawn again
 -(void)cacheImageInRect:(NSRect)rect {
-   NSUnimplementedMethod();
 }
 
 -(void)restoreCachedImage {
-   NSUnimplementedMethod();
+   [_backgroundView setNeedsDisplay:YES];
 }
 
 -(void)discardCachedImage {
-   NSUnimplementedMethod();
 }
 
 -(BOOL)areCursorRectsEnabled {
@@ -3116,7 +3138,7 @@ void PDViewControllersAppear(NSView *view, BOOL appear, BOOL recurse);
 }
 
 -(void)discardEventsMatchingMask:(NSEventMask)mask beforeEvent:(NSEvent *)event {
-   NSUnimplementedMethod();
+   [NSApp discardEventsMatchingMask:mask beforeEvent:event];
 }
 
 -(void)sendEvent:(NSEvent *)event {
@@ -3449,8 +3471,13 @@ void PDViewControllersAppear(NSView *view, BOOL appear, BOOL recurse);
 }
 
 -validRequestorForSendType:(NSString *)sendType returnType:(NSString *)returnType {
-   NSUnimplementedMethod();
-   return nil;
+   id result=nil;
+
+   if([_delegate respondsToSelector:@selector(validRequestorForSendType:returnType:)])
+    result=[_delegate validRequestorForSendType:sendType returnType:returnType];
+   if(result==nil)
+    result=[_windowController validRequestorForSendType:sendType returnType:returnType];
+   return result!=nil?result:[NSApp validRequestorForSendType:sendType returnType:returnType];
 }
 
 -(void)update {
@@ -3659,6 +3686,8 @@ static char restorableKey, fullScreenFrameKey, restorationClassKey;
 -(void)miniaturize:sender {
     static NSUInteger count;
 
+    if(!_isMiniaturized)
+        [self postNotificationName:NSWindowWillMiniaturizeNotification];
     _miniaturizeCount = ++count;
     _isMiniaturized = YES;
     _isZoomed = NO;

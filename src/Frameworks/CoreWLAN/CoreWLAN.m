@@ -2,6 +2,7 @@
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 
 #import <Foundation/Foundation.h>
+#include <dispatch/dispatch.h>
 #include <errno.h>
 #include <string.h>
 #include "pdwifi.h"
@@ -284,8 +285,29 @@ static NSSet *PDNetworks(const pdwifi_network *found, int count, NSData *ssid)
 }
 @end
 
+// CWEventType's values
+enum { PDEventPower = 1, PDEventSSID = 2, PDEventBSSID = 3, PDEventLink = 5, PDEventScanCache = 8, PDEventLast = 11 };
+
+// CWEventDelegate, all of it optional
+@interface NSObject (PDWiFiEvents)
+- (void)powerStateDidChangeForWiFiInterfaceWithName:(NSString *)name;
+- (void)ssidDidChangeForWiFiInterfaceWithName:(NSString *)name;
+- (void)bssidDidChangeForWiFiInterfaceWithName:(NSString *)name;
+- (void)linkDidChangeForWiFiInterfaceWithName:(NSString *)name;
+- (void)scanCacheUpdatedForWiFiInterfaceWithName:(NSString *)name;
+@end
+
+// notify(3) from libSystem, the Wi-Fi menu and wifiutil post the name after each change they make
+extern uint32_t notify_register_dispatch(const char *name, int *out_token, dispatch_queue_t queue, void (^handler)(int token));
+extern uint32_t notify_cancel(int token);
+
 @interface CWWiFiClient : NSObject {
     id _delegate;
+    unsigned _events; // a bit for each type that is monitored
+    int _token;
+    BOOL _power;
+    NSString *_ssid;
+    NSString *_bssid;
 }
 @end
 
@@ -312,10 +334,79 @@ static NSSet *PDNetworks(const pdwifi_network *found, int count, NSData *ssid)
 }
 - (id)delegate { return _delegate; }
 - (void)setDelegate:(id)delegate { _delegate = delegate; }
-// no event reaches the delegate yet, what the interface says is read anew at each call
-- (BOOL)startMonitoringEventWithType:(NSInteger)type error:(NSError **)error { return YES; }
-- (BOOL)stopMonitoringEventWithType:(NSInteger)type error:(NSError **)error { return YES; }
-- (BOOL)stopMonitoringAllEventsAndReturnError:(NSError **)error { return YES; }
+
+- (void)_pdRemember:(CWInterface *)interface
+{
+    _power = [interface powerOn];
+    [_ssid release];
+    _ssid = [[interface ssid] copy];
+    [_bssid release];
+    _bssid = [[interface bssid] copy];
+}
+
+- (void)_pdTell:(SEL)selector type:(int)type name:(NSString *)name
+{
+    if ((_events & (1u << type)) && [_delegate respondsToSelector:selector])
+        [_delegate performSelector:selector withObject:name];
+}
+
+// the name says that something changed, what it was is found by comparing
+- (void)_pdChanged
+{
+    CWInterface *interface = [CWInterface interface];
+    NSString *name = [interface interfaceName], *oldSSID = [[_ssid retain] autorelease], *oldBSSID = [[_bssid retain] autorelease];
+    BOOL oldPower = _power;
+
+    if (name == nil)
+        return;
+    [self _pdRemember:interface];
+    if (_power != oldPower)
+        [self _pdTell:@selector(powerStateDidChangeForWiFiInterfaceWithName:) type:PDEventPower name:name];
+    if ((_ssid == nil) != (oldSSID == nil))
+        [self _pdTell:@selector(linkDidChangeForWiFiInterfaceWithName:) type:PDEventLink name:name];
+    if (_ssid != oldSSID && ![_ssid isEqual:oldSSID])
+        [self _pdTell:@selector(ssidDidChangeForWiFiInterfaceWithName:) type:PDEventSSID name:name];
+    if (_bssid != oldBSSID && ![_bssid isEqual:oldBSSID])
+        [self _pdTell:@selector(bssidDidChangeForWiFiInterfaceWithName:) type:PDEventBSSID name:name];
+    [self _pdTell:@selector(scanCacheUpdatedForWiFiInterfaceWithName:) type:PDEventScanCache name:name];
+}
+
+- (BOOL)startMonitoringEventWithType:(NSInteger)type error:(NSError **)error
+{
+    if (type <= 0 || type > PDEventLast) {
+        if (error != NULL)
+            *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:EINVAL userInfo:nil];
+        return NO;
+    }
+    if (_events == 0) {
+        [self _pdRemember:[CWInterface interface]];
+        if (notify_register_dispatch("org.puredarwin.wifi.changed", &_token, dispatch_get_main_queue(), ^(int token) { [self _pdChanged]; }) != 0) {
+            if (error != NULL)
+                *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:EIO userInfo:nil];
+            return NO;
+        }
+    }
+    _events |= 1u << type;
+    return YES;
+}
+
+- (BOOL)stopMonitoringEventWithType:(NSInteger)type error:(NSError **)error
+{
+    unsigned left = type > 0 && type <= PDEventLast ? _events & ~(1u << type) : _events;
+
+    if (_events != 0 && left == 0)
+        notify_cancel(_token);
+    _events = left;
+    return YES;
+}
+
+- (BOOL)stopMonitoringAllEventsAndReturnError:(NSError **)error
+{
+    if (_events != 0)
+        notify_cancel(_token);
+    _events = 0;
+    return YES;
+}
 @end
 
 NSString *const kCWSSIDDidChangeNotification = @"SSID_CHANGED_NOTIFICATION";

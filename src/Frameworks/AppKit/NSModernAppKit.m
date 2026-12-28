@@ -91,11 +91,6 @@ static CGFloat PDEncoded(CGFloat c)
     return [self colorWithSRGBRed:red green:green blue:blue alpha:alpha];
 }
 
-+ (NSColor *)colorWithWhite:(CGFloat)white alpha:(CGFloat)alpha
-{
-    return [self colorWithCalibratedWhite:white alpha:alpha];
-}
-
 + (NSColor *)colorWithHue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha
 {
     return [self colorWithCalibratedHue:hue saturation:saturation brightness:brightness alpha:alpha];
@@ -110,34 +105,6 @@ static CGFloat PDEncoded(CGFloat c)
     CGFloat sb = -0.0196376 * r - 0.0786361 * g + 1.0982735 * b;
 
     return [self colorWithCalibratedRed:PDEncoded(sr) green:PDEncoded(sg) blue:PDEncoded(sb) alpha:alpha];
-}
-
-@end
-
-@implementation NSColorSpace (ModernColorSpaces)
-
-+ (NSColorSpace *)sRGBColorSpace
-{
-    static NSColorSpace *space;
-
-    if (space == nil) {
-        CGColorSpaceRef cg = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-        space = [[NSColorSpace alloc] initWithCGColorSpace:cg];
-        CGColorSpaceRelease(cg);
-    }
-    return space;
-}
-
-+ (NSColorSpace *)displayP3ColorSpace
-{
-    static NSColorSpace *space;
-
-    if (space == nil) {
-        CGColorSpaceRef cg = CGColorSpaceCreateWithName(kCGColorSpaceDisplayP3);
-        space = cg ? [[NSColorSpace alloc] initWithCGColorSpace:cg] : [[self sRGBColorSpace] retain];
-        CGColorSpaceRelease(cg);
-    }
-    return space;
 }
 
 @end
@@ -572,6 +539,8 @@ static NSApplicationPresentationOptions PDPresentationOptions;
 
 static char PDContextMenuPlugInsKey;
 
+extern NSString *const NSMenuDidSendActionNotification; // NSStockAppAdditions.m
+
 @implementation NSMenu (ModernMenu)
 
 - (BOOL)allowsContextMenuPlugIns
@@ -607,6 +576,8 @@ static char PDContextMenuPlugInsKey;
     [[NSNotificationCenter defaultCenter] postNotificationName:NSMenuWillSendActionNotification object:self
                                                       userInfo:@{ @"MenuItem" : item }];
     [NSApp sendAction:[item action] to:[item target] from:item];
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSMenuDidSendActionNotification object:self
+                                                      userInfo:@{ @"MenuItem" : item }];
 }
 
 @end
@@ -1410,18 +1381,7 @@ static char PDTabbingModeKey, PDTabbingIdentifierKey;
 
 static char PDAllowedTouchTypesKey;
 
-// views here have no alignment insets, so the alignment rect is the frame
-@implementation NSView (AlignmentAndTouches)
-
-- (NSRect)alignmentRectForFrame:(NSRect)frame
-{
-    return frame;
-}
-
-- (NSRect)frameForAlignmentRect:(NSRect)alignmentRect
-{
-    return alignmentRect;
-}
+@implementation NSView (Touches)
 
 - (NSTouchTypeMask)allowedTouchTypes
 {
@@ -2279,12 +2239,6 @@ static char PDKeyEquivalentDisplayOverrideKey;
 + (NSString *)_systemImageNameForAction:(SEL)action tag:(NSInteger)tag {
     (void)action; (void)tag;
     return nil;
-}
-@end
-
-@implementation NSFont (PDModernMonospacedDigit)
-+ (NSFont *)monospacedDigitSystemFontOfSize:(CGFloat)fontSize weight:(CGFloat)weight {
-    return [self systemFontOfSize:fontSize weight:weight];
 }
 @end
 

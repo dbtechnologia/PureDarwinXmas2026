@@ -230,7 +230,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)presentError:(NSError *)error modalForWindow:(NSWindow *)window delegate:delegate didPresentSelector:(SEL)selector contextInfo:(void *)info {
-	NSUnimplementedMethod();
+	BOOL recovered=[self presentError:error];
+
+	if(selector!=NULL && [delegate respondsToSelector:selector])
+		((void (*)(id,SEL,BOOL,void *))[delegate methodForSelector:selector])(delegate,selector,recovered,info);
 }
 
 -(void)flagsChanged:(NSEvent *)event {

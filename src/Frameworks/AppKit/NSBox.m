@@ -202,7 +202,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)setTitleWithMnemonic:(NSString *)value {
-   NSUnimplementedMethod();
+   [self setTitle:[value stringByReplacingOccurrencesOfString:@"&" withString:@""]];
 }
 
 -(NSAttributedString *)_attributedTitle {
@@ -277,8 +277,39 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSRect)borderRect {
-   NSUnimplementedMethod();
-   return NSMakeRect(0,0,0,0);
+   NSRect grooveRect=_bounds;
+   NSRect titleRect=[self titleRect];
+
+   switch(_titlePosition){
+
+    case NSNoTitle:
+     break;
+
+    case NSAboveTop:
+     grooveRect.size.height-=titleRect.size.height+TEXTGAP;
+     break;
+
+    case NSAtTop:
+     grooveRect.size.height-=floor(titleRect.size.height/2);
+     break;
+
+    case NSBelowTop:
+     break;
+
+    case NSAboveBottom:
+     break;
+
+    case NSAtBottom:
+     grooveRect.origin.y+=floor(titleRect.size.height/2);
+     grooveRect.size.height-=floor(titleRect.size.height/2);
+     break;
+
+    case NSBelowBottom:
+     grooveRect.origin.y+=titleRect.size.height+TEXTGAP;
+     grooveRect.size.height-=titleRect.size.height+TEXTGAP;
+     break;
+   }
+   return grooveRect;
 }
 
 -titleCell {
@@ -291,7 +322,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)sizeToFit {
-   NSUnimplementedMethod();
+   NSRect frame=[self frame],content=[_contentView frame],used=NSZeroRect;
+
+   for(NSView *view in [_contentView subviews])
+    used=NSIsEmptyRect(used)?[view frame]:NSUnionRect(used,[view frame]);
+   if(NSIsEmptyRect(used))
+    return;
+   // the margins the subviews have at the left and bottom are kept at the right and top
+   frame.size.width+=ceil(NSMaxX(used)+MAX(NSMinX(used),0))-content.size.width;
+   frame.size.height+=ceil(NSMaxY(used)+MAX(NSMinY(used),0))-content.size.height;
+   [self setFrame:frame];
 }
 
 // the rounded well macOS 15 draws, three points in from the sides and fourteen below a top title
@@ -329,7 +369,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)drawRect:(NSRect)rect {
    PD_TRACE(@"NSBox type=%d border=%d titlePosition=%d title=\"%@\" transparent=%d bounds=%@ fill=%@ borderColor=%@ borderWidth=%g radius=%g %@",(int)_boxType,(int)_borderType,(int)_titlePosition,[self title],[self isTransparent],NSStringFromRect(_bounds),[self fillColor],[self borderColor],[self borderWidth],[self cornerRadius],PDTraceAppearance(self));
-   NSRect              grooveRect=_bounds;
+   NSRect              grooveRect=[self borderRect];
    NSRect              titleRect=[self titleRect];
    BOOL                drawTitle=YES;
 
@@ -338,36 +378,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    if([self _drawModernBox])
     return;
 
-   switch(_titlePosition){
-
-    case NSNoTitle:
-     drawTitle=NO;
-     break;
-
-    case NSAboveTop:
-     grooveRect.size.height-=titleRect.size.height+TEXTGAP;
-     break;
-
-    case NSAtTop:
-     grooveRect.size.height-=floor(titleRect.size.height/2);
-     break;
-
-    case NSBelowTop:
-     break;
-
-    case NSAboveBottom:
-     break;
-
-    case NSAtBottom:
-     grooveRect.origin.y+=floor(titleRect.size.height/2);
-     grooveRect.size.height-=floor(titleRect.size.height/2);
-     break;
-
-    case NSBelowBottom:
-     grooveRect.origin.y+=titleRect.size.height+TEXTGAP;
-     grooveRect.size.height-=titleRect.size.height+TEXTGAP;
-     break;
-   }
+   if(_titlePosition==NSNoTitle)
+    drawTitle=NO;
 
         if (_boxType == NSBoxSeparator)
                 drawTitle = NO;

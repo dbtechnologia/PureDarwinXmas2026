@@ -193,13 +193,12 @@ static NSSpellChecker *shared=nil;
 	_accessoryView=view;
 }
 
+// there is no substitutions panel
 -(NSViewController *)substitutionsPanelAccessoryViewController {
-	NSUnimplementedMethod();
-	return 0;
+	return nil;
 }
 
 -(void)setSubstitutionsPanelAccessoryViewController:(NSViewController *)viewController {
-	NSUnimplementedMethod();
 }
 
 #pragma mark -

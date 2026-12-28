@@ -169,6 +169,11 @@ static NSRunningApplication *PDRunningApplicationForBundle(NSURL *bundleURL)
     return newest;
 }
 
+// NSRunningApplication.m
+@interface NSRunningApplication (PDActive)
++ (pid_t)_pdActivePid;
+@end
+
 @implementation NSWorkspace (OpenConfiguration)
 
 - (NSArray *)runningApplications
@@ -190,10 +195,11 @@ static NSRunningApplication *PDRunningApplicationForBundle(NSURL *bundleURL)
     return result;
 }
 
-// this process when it is active, other processes' activation is not visible from here
 - (NSRunningApplication *)frontmostApplication
 {
-    return [NSApp isActive] ? [NSRunningApplication currentApplication] : nil;
+    pid_t pid = [NSRunningApplication _pdActivePid];
+
+    return pid > 0 ? [NSRunningApplication runningApplicationWithProcessIdentifier:pid] : nil;
 }
 
 - (NSRunningApplication *)menuBarOwningApplication

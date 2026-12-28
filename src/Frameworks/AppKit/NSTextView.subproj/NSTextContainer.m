@@ -221,9 +221,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     // the fragment spans the container, the typesetter keeps the padding free
     result=NSIntersectionRect(r, result);
 
-   if(sweep!=NSLineSweepRight || movement!=NSLineMovesDown)
-    NSUnimplementedMethod();
-
+   // the container is one rectangle, so the direction the line grows or moves in changes nothing
    if(_size.width>0 && result.origin.x+result.size.width>_size.width)
     result.size.width=_size.width-result.origin.x;
 

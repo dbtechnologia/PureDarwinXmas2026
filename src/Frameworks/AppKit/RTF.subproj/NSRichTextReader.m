@@ -78,10 +78,11 @@ static const NSString *kStateCharacterBytesCountKey = @"characterBytesCount";
         NSString *txt=[[path stringByAppendingPathComponent:@"TXT"] stringByAppendingPathExtension:@"rtf"];
         NSData   *data=[NSData dataWithContentsOfFile:txt];
         
-        if(data!=nil)
-            return [self initWithData:data];
-        
-        _imageDirectory=[path copy];
+        if(data!=nil){
+            self=[self initWithData:data];
+            _imageDirectory=[path copy];
+            return self;
+        }
     }
     
     [self release];
@@ -569,7 +570,9 @@ static inline void flushPreviousString(NSRichTextReader *self) {
             _range.length--;
             {
                 NSString         *path=[_imageDirectory stringByAppendingPathComponent:self];
-                NSTextAttachment *attachment=[[[NSTextAttachment alloc] initWithFileWrapper:[[NSFileWrapper alloc] initWithPath:path]] autorelease];
+                // plain RTF has no directory to find the picture in
+                NSFileWrapper    *wrapper=[[NSFileManager defaultManager] fileExistsAtPath:path]?[[[NSFileWrapper alloc] initWithPath:path] autorelease]:nil;
+                NSTextAttachment *attachment=wrapper!=nil?[[[NSTextAttachment alloc] initWithFileWrapper:wrapper] autorelease]:nil;
                 unichar           attachChar=NSAttachmentCharacter;
                 
                 if(attachment!=nil){

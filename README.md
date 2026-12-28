@@ -43,7 +43,9 @@ See [Getting Started](https://www.puredarwin.org/handbook/getting-started.html) 
 - **Before the system daemons**, from the auxiliary kernel collection, loaded by `/etc/rc.server`: graphics and the other Wi-Fi drivers. A driver that hangs there holds the boot for 10 seconds at most. The boot argument `-noaux` starts without them.
 - **After that**, the daemons for sound, Bluetooth and joining a known Wi-Fi network, then the login window.
 
-Not wired yet: CD and DVD drives, microphones through AudioQueue, compressed formats in `NSSound`, `CoreBluetooth` and `IOBluetooth` for apps, Wi-Fi events in `CoreWLAN`, and the sleep and wake notifications of `NSWorkspace`.
+Not wired yet: CD and DVD drives, microphones through AudioQueue, compressed formats in `NSSound`, `CoreBluetooth` and `IOBluetooth` for apps, and the sleep, wake and power off notifications of `NSWorkspace`.
+
+Applications tell each other when they launch, become active, hide or quit through `notify(3)`: `org.puredarwin.appkit.launched`, `org.puredarwin.appkit.active` (its state is the active process) and `org.puredarwin.appkit.app.<pid>` (what an application says about itself, and the commands `NSRunningApplication` sends it). `CoreWLAN` hears of Wi-Fi changes through `org.puredarwin.wifi.changed`.
 
 ## Updating an installed system
 

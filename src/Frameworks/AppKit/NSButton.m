@@ -140,7 +140,7 @@ static char hasDestructiveActionKey;
 }
 
 -(void)getPeriodicDelay:(CGFloat *)delay interval:(CGFloat *)interval {
-   NSUnimplementedMethod();
+   [_cell getPeriodicDelay:delay interval:interval];
 }
 
 -(void)setTransparent:(BOOL)value {
@@ -226,11 +226,11 @@ static char hasDestructiveActionKey;
 }
 
 -(void)setTitleWithMnemonic:(NSString *)value {
-   NSUnimplementedMethod();
+   [self setTitle:[value stringByReplacingOccurrencesOfString:@"&" withString:@""]];
 }
 
 -(void)setPeriodicDelay:(float)delay interval:(float)interval {
-   NSUnimplementedMethod();
+   [_cell setPeriodicDelay:delay interval:interval];
 }
 
 -(void)highlight:(BOOL)value {

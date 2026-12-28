@@ -213,7 +213,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 - (void)_setContentArrayForMultipleSelection:(id)value 
 {
-	NSUnimplementedMethod();
+	[self _setContentArray:value];
 }
 
 - (void)_setContentArray:(id)value 
@@ -682,13 +682,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 - (NSArray*)automaticRearrangementKeyPaths
 {
-	NSUnimplementedMethod();
-	return nil;
+	NSMutableArray *result=[NSMutableArray array];
+
+	for(NSSortDescriptor *descriptor in [self sortDescriptors])
+		if([descriptor key]!=nil)
+			[result addObject:[descriptor key]];
+	return [result count]>0?result:nil;
 }
 
 - (void)didChangeArrangementCriteria
 {
-	NSUnimplementedMethod();
+	if([self automaticallyRearrangesObjects])
+		[self rearrangeObjects];
 }
 
 #pragma mark -

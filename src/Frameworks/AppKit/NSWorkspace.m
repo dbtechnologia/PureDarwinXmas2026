@@ -6,6 +6,9 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWorkspace.h>
+#import <AppKit/NSWorkspaceOpenConfiguration.h>
+#import <AppKit/NSApplication.h>
+#import <AppKit/NSRunningApplication.h>
 #import <AppKit/NSBezierPath.h>
 #include <pthread.h>
 #import <AppKit/NSImage.h>
@@ -87,26 +90,16 @@ static NSString *PDPathForURL(CFURLRef url)
     return path ? [(NSString *)path autorelease] : nil;
 }
 
-/* The bundles this process launched, so -launchedApplications can answer. */
-static NSMutableArray *PDLaunchedApplications(void)
+static NSDictionary *PDApplicationEntry(NSRunningApplication *app)
 {
-    static NSMutableArray *launched = nil;
+    NSString *name = [app localizedName], *path = [[app bundleURL] path], *identifier = [app bundleIdentifier];
 
-    if (launched == nil)
-        launched = [[NSMutableArray alloc] initWithCapacity:0];
-
-    return launched;
-}
-
-static void PDNoteLaunched(NSString *path)
-{
-    NSString *name = [[path lastPathComponent] stringByDeletingPathExtension];
-    NSDictionary *entry = [NSDictionary dictionaryWithObjectsAndKeys:
+    return [NSDictionary dictionaryWithObjectsAndKeys:
         name ? name : @"", @"NSApplicationName",
         path ? path : @"", @"NSApplicationPath",
+        identifier ? identifier : @"", @"NSApplicationBundleIdentifier",
+        [NSNumber numberWithInt:[app processIdentifier]], @"NSApplicationProcessIdentifier",
         nil];
-
-    [PDLaunchedApplications() addObject:entry];
 }
 
 #if defined(__APPLE__)
@@ -116,7 +109,11 @@ enum { PDVolumeMounted=0x0008, PDVolumeUnmounted=0x0010 };
 
 @interface NSWorkspace(PDVolumes)
 -(void)_pdWatchVolumes;
+-(void)_pdWatchApplications;
 @end
+
+extern uint32_t notify_register_dispatch(const char *name,int *out_token,dispatch_queue_t queue,void (^handler)(int token));
+extern uint32_t notify_get_state(int token,uint64_t *state64);
 
 static NSDictionary *PDVolumeInfo(NSString *path) {
    NSString *name=[path isEqualToString:@"/"]?path:[path lastPathComponent];
@@ -147,6 +144,7 @@ static NSDictionary *PDVolumeInfo(NSString *path) {
     if(!watching){
      watching=YES;
      [self _pdWatchVolumes];
+     [self _pdWatchApplications];
     }
    }
 #endif
@@ -155,6 +153,74 @@ static NSDictionary *PDVolumeInfo(NSString *path) {
 
 #if defined(__APPLE__)
 // the kernel says that something was mounted or unmounted, the mount table before and after says what
+// NSAppKitAdditions.m
+extern NSString *const NSWorkspaceApplicationKey;
+extern NSString *const NSWorkspaceDidDeactivateApplicationNotification;
+
+-(void)_pdPost:(NSString *)name application:(NSRunningApplication *)app {
+   NSMutableDictionary *info=[NSMutableDictionary dictionaryWithDictionary:PDApplicationEntry(app)];
+
+   [info setObject:app forKey:NSWorkspaceApplicationKey];
+   [_notificationCenter postNotificationName:name object:self userInfo:info];
+}
+
+// a source for each application tells when its process ends
+-(void)_pdFollow:(NSRunningApplication *)app in:(NSMutableDictionary *)known {
+   pid_t             pid=[app processIdentifier];
+   NSNumber         *key=[NSNumber numberWithInt:pid];
+   dispatch_source_t source;
+
+   [known setObject:app forKey:key];
+   if(pid==getpid() || (source=dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC,pid,DISPATCH_PROC_EXIT,dispatch_get_main_queue()))==NULL)
+    return;
+   dispatch_source_set_event_handler(source,^{
+    NSAutoreleasePool *pool=[NSAutoreleasePool new];
+
+    dispatch_source_cancel(source);
+    [known removeObjectForKey:key];
+    [self _pdPost:NSWorkspaceDidTerminateApplicationNotification application:app];
+    [pool release];
+   });
+   dispatch_source_set_cancel_handler(source,^{ dispatch_release(source); });
+   dispatch_resume(source);
+}
+
+// NSApplication.m posts both names, the state of the second is the pid of the active application
+-(void)_pdWatchApplications {
+   NSMutableDictionary *known=[NSMutableDictionary new];
+   __block NSRunningApplication *active=[[self frontmostApplication] retain];
+   int token;
+
+   for(NSRunningApplication *app in [self runningApplications])
+    [self _pdFollow:app in:known];
+   notify_register_dispatch("org.puredarwin.appkit.launched",&token,dispatch_get_main_queue(),^(int t){
+    NSAutoreleasePool *pool=[NSAutoreleasePool new];
+
+    for(NSRunningApplication *app in [self runningApplications])
+     if([known objectForKey:[NSNumber numberWithInt:[app processIdentifier]]]==nil){
+      [self _pdFollow:app in:known];
+      [self _pdPost:NSWorkspaceDidLaunchApplicationNotification application:app];
+     }
+    [pool release];
+   });
+   notify_register_dispatch("org.puredarwin.appkit.active",&token,dispatch_get_main_queue(),^(int t){
+    NSAutoreleasePool *pool=[NSAutoreleasePool new];
+    NSRunningApplication *before=active;
+    uint64_t pid=0;
+
+    notify_get_state(t,&pid);
+    if((pid_t)pid!=[before processIdentifier]){
+     active=pid!=0?[[NSRunningApplication runningApplicationWithProcessIdentifier:(pid_t)pid] retain]:nil;
+     if(before!=nil)
+      [self _pdPost:NSWorkspaceDidDeactivateApplicationNotification application:before];
+     if(active!=nil)
+      [self _pdPost:NSWorkspaceDidActivateApplicationNotification application:active];
+     [before release];
+    }
+    [pool release];
+   });
+}
+
 -(void)_pdWatchVolumes {
    dispatch_source_t source=dispatch_source_create(&_dispatch_source_type_vfs,0,PDVolumeMounted|PDVolumeUnmounted,dispatch_get_main_queue());
    __block NSArray *known=[[self mountedLocalVolumePaths] retain];
@@ -416,10 +482,8 @@ static NSImage *pdFolderIcon(NSString *path) {
    OSStatus status=LSOpenCFURLRef(url,&launched);
    CFRelease(url);
 
-   if(launched!=NULL){
-    PDNoteLaunched(PDPathForURL(launched));
+   if(launched!=NULL)
     CFRelease(launched);
-   }
 
    return (status==noErr)?YES:NO;
 }
@@ -461,9 +525,6 @@ static NSImage *pdFolderIcon(NSString *path) {
     CFRelease(itemURL);
    CFRelease(appURL);
 
-   if(status==noErr)
-    PDNoteLaunched(appPath?appPath:application);
-
    return (status==noErr)?YES:NO;
 }
 
@@ -475,10 +536,8 @@ static NSImage *pdFolderIcon(NSString *path) {
    CFURLRef launched=NULL;
    OSStatus status=LSOpenCFURLRef(ref,&launched);
 
-   if(launched!=NULL){
-    PDNoteLaunched(PDPathForURL(launched));
+   if(launched!=NULL)
     CFRelease(launched);
-   }
 
    return (status==noErr)?YES:NO;
 }
@@ -821,7 +880,13 @@ static BOOL argonMountForPath(const char *path, char *source, size_t sourceSize,
 }
 
 -(NSArray *)launchedApplications {
-   return [NSArray arrayWithArray:PDLaunchedApplications()];
+   NSMutableArray *result=[NSMutableArray array];
+
+   // agents and background processes are not listed
+   for(NSRunningApplication *app in [self runningApplications])
+    if([app activationPolicy]==NSApplicationActivationPolicyRegular)
+     [result addObject:PDApplicationEntry(app)];
+   return result;
 }
 
 -(BOOL)launchApplication:(NSString *)application {
@@ -838,9 +903,6 @@ static BOOL argonMountForPath(const char *path, char *source, size_t sourceSize,
    OSStatus status=LSOpenApplicationAtURL(appURL,NULL,NULL);
    CFRelease(appURL);
 
-   if(status==noErr)
-    PDNoteLaunched(path?path:application);
-
    return (status==noErr)?YES:NO;
 }
 
@@ -849,19 +911,13 @@ static BOOL argonMountForPath(const char *path, char *source, size_t sourceSize,
 }
 
 -(NSDictionary *)activeApplication {
-   /* This process is the active one; there is no session-wide arbiter yet. */
-   NSString *path=[[NSBundle mainBundle] bundlePath];
+   NSRunningApplication *app=[self frontmostApplication];
 
-   return [NSDictionary dictionaryWithObjectsAndKeys:
-     [[NSProcessInfo processInfo] processName], @"NSApplicationName",
-     path?path:@"", @"NSApplicationPath",
-     [NSNumber numberWithInt:[[NSProcessInfo processInfo] processIdentifier]],
-       @"NSApplicationProcessIdentifier",
-     nil];
+   return app!=nil?PDApplicationEntry(app):nil;
 }
 
 -(void)hideOtherApplications {
-   /* single-application session */
+   [NSApp hideOtherApplications:nil];
 }
 
 -(NSInteger)extendPowerOffBy:(NSInteger)milliseconds {

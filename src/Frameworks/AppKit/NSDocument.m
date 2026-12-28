@@ -11,6 +11,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSDocumentController.h>
 #import <AppKit/NSWindowController.h>
 #import <AppKit/NSSavePanel.h>
+#import <AppKit/NSModernAppKit.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSMenuItem.h>
 #import <Foundation/NSFileWrapper.h>
@@ -29,6 +30,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 // in NSDocumentController.m
 extern NSArray *NSDocumentTypeNamesForInfo(NSDictionary *info);
+
+// the callback a document's delegate gets, both may be left out
+static void tellDelegate(id delegate,SEL selector,NSDocument *document,BOOL flag,void *info) {
+   if(selector!=NULL && [delegate respondsToSelector:selector])
+    ((void (*)(id,SEL,id,BOOL,void *))[delegate methodForSelector:selector])(delegate,selector,document,flag,info);
+}
+
+static char autosavedCountKey,savedTypeKey,savedExtensionHiddenKey;
 
 @implementation NSDocument
 
@@ -289,8 +298,9 @@ static int untitled_document_number = 0;
 }
 
 -(BOOL)hasUnautosavedChanges {
-   NSUnimplementedMethod();
-   return 0;
+   NSNumber *autosaved=objc_getAssociatedObject(self,&autosavedCountKey);
+
+   return _changeCount!=0 && (autosaved==nil || [autosaved integerValue]!=_changeCount);
 }
 
 -(NSString *)autosavingFileType {
@@ -393,6 +403,7 @@ static int untitled_document_number = 0;
 
     case NSChangeCleared:
      _changeCount=0;
+     objc_setAssociatedObject(self,&autosavedCountKey,nil,OBJC_ASSOCIATION_RETAIN);
      // typing that goes on after a save has to be an undo of its own, or nothing would say the document changed
      for (NSWindowController *controller in _windowControllers) {
       NSResponder *first=[controller isWindowLoaded] ? [[controller window] firstResponder] : nil;
@@ -403,8 +414,12 @@ static int untitled_document_number = 0;
      break;
 
     case NSChangeReadOtherContents:
+     // what is on the screen came from an autosaved file, the document's own file does not have it
+     _changeCount++;
+     break;
+
     case NSChangeAutosaved:
-     NSUnimplementedMethod();
+     objc_setAssociatedObject(self,&autosavedCountKey,[NSNumber numberWithInteger:_changeCount],OBJC_ASSOCIATION_RETAIN);
      break;
    }
 
@@ -499,7 +514,7 @@ static int untitled_document_number = 0;
    else {
     status = [self writeToURL:url ofType:type error:error];
    }
-    if (status == YES && [self fileURL] == nil) {
+    if (status == YES && [self fileURL] == nil && operation != NSAutosaveOperation) {
         // It's a new file that's been successfully saved to a url...
         // so note it for the open recent menu
         [[NSDocumentController sharedDocumentController] noteNewRecentDocumentURL: url];
@@ -531,12 +546,25 @@ static int untitled_document_number = 0;
 }
 
 -(void)autosaveDocumentWithDelegate:delegate didAutosaveSelector:(SEL)selector contextInfo:(void *)info {
-   NSError *error;
+   NSURL   *url=[self autosavedContentsFileURL];
+   NSString *type=[self autosavingFileType];
+   NSError *error=nil;
 
-   if(![self writeToURL:[self autosavedContentsFileURL] ofType:[self autosavingFileType] forSaveOperation:NSAutosaveOperation originalContentsURL:[self fileURL] error:&error]){
+   if(url==nil && type!=nil){
+    // an unsaved document has no file to stand beside, so every autosave goes to the user's autosave folder
+    NSString *directory=[NSHomeDirectory() stringByAppendingPathComponent:@"Library/Autosave Information"];
+    NSString *extension=[[[NSDocumentController sharedDocumentController] fileExtensionsFromType:type] firstObject];
+    NSString *name=[NSString stringWithFormat:@"%@ %@",[[self displayName] stringByReplacingOccurrencesOfString:@"/" withString:@":"],[[NSProcessInfo processInfo] globallyUniqueString]];
+
+    [[NSFileManager defaultManager] createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:NULL];
+    if([extension length]>0)
+     name=[name stringByAppendingPathExtension:extension];
+    url=[NSURL fileURLWithPath:[directory stringByAppendingPathComponent:name]];
    }
 
-   NSUnimplementedMethod();
+   BOOL saved=url!=nil && [self saveToURL:url ofType:type forSaveOperation:NSAutosaveOperation error:&error];
+
+   tellDelegate(delegate,selector,self,saved,info);
 }
 
 
@@ -582,13 +610,11 @@ static int untitled_document_number = 0;
 }
 
 -(BOOL)fileNameExtensionWasHiddenInLastRunSavePanel {
-   NSUnimplementedMethod();
-   return 0;
+   return [objc_getAssociatedObject(self,&savedExtensionHiddenKey) boolValue];
 }
 
 -(NSString *)fileTypeFromLastRunSavePanel {
-   NSUnimplementedMethod();
-   return nil;
+   return objc_getAssociatedObject(self,&savedTypeKey);
 }
 
 -(void)runModalSavePanelForSaveOperation:(NSSaveOperationType)operation
@@ -635,6 +661,9 @@ static int untitled_document_number = 0;
         NSString* extension = [savePath pathExtension];
         NSString* fileType = [[NSDocumentController sharedDocumentController] typeFromFileExtension: extension];
 
+        objc_setAssociatedObject(self, &savedTypeKey, fileType, OBJC_ASSOCIATION_RETAIN);
+        objc_setAssociatedObject(self, &savedExtensionHiddenKey, [NSNumber numberWithBool:[savePanel isExtensionHidden]], OBJC_ASSOCIATION_RETAIN);
+
         [[NSUserDefaults standardUserDefaults] setObject:[savePath stringByDeletingLastPathComponent]
                                                   forKey:@"NSNavLastRootDirectory"];
 
@@ -660,13 +689,7 @@ static int untitled_document_number = 0;
     else
     {
         // User cancelled the save panel...
-        if ([delegate respondsToSelector:selector])
-        {
-            // Tell delegate that file couldn't be saved.
-            void (*delegateMethod)(id, SEL, id, BOOL, void *);
-            delegateMethod = (void (*)(id, SEL, id, BOOL, void *))[delegate methodForSelector:selector];
-            delegateMethod(delegate, selector, self, NO, context);
-        }
+        tellDelegate(delegate, selector, self, NO, context);
     }
 }
 
@@ -695,12 +718,7 @@ static int untitled_document_number = 0;
           if (result == NSAlertDefaultReturn)
             {
               // The user canceled the save operation.
-              if ([delegate respondsToSelector:selector])
-                {
-                  void (*delegateMethod)(id, SEL, id, BOOL, void *);
-                  delegateMethod = (void (*)(id, SEL, id, BOOL, void *))[delegate methodForSelector:selector];
-                  delegateMethod(delegate, selector, self, NO, info);
-                }
+              tellDelegate(delegate, selector, self, NO, info);
               return;
             }
         }
@@ -740,12 +758,21 @@ static int untitled_document_number = 0;
     else {
         BOOL success=[self writeSafelyToURL:url ofType:type forSaveOperation:operation error:error];
 
-        if(success){
-            if(operation!=NSSaveToOperation) {
-                [self setFileURL:url];
-                [self setFileType: type];
-                [self setFileModificationDate: [NSDate date]];
+        if(success && operation==NSAutosaveOperation) {
+            [self setAutosavedContentsFileURL:url];
+            [self updateChangeCount:NSChangeAutosaved];
+        }
+        // a copy saved elsewhere leaves this document as it was, unsaved changes included
+        else if(success && operation!=NSSaveToOperation) {
+            NSURL *autosaved=[self autosavedContentsFileURL];
+
+            if(autosaved!=nil && ![autosaved isEqual:url]) {
+                [[NSFileManager defaultManager] removeItemAtPath:[autosaved path] error:NULL];
+                [self setAutosavedContentsFileURL:nil];
             }
+            [self setFileURL:url];
+            [self setFileType: type];
+            [self setFileModificationDate: [NSDate date]];
             [self updateChangeCount:NSChangeCleared];
         }
         return success;
@@ -767,12 +794,7 @@ forSaveOperation:(NSSaveOperationType)operation
       [self presentError:error];
     }
 
-  if ([delegate respondsToSelector:selector])
-    {
-      void (*delegateMethod)(id, SEL, id, BOOL, void *);
-      delegateMethod = (void (*)(id, SEL, id, BOOL, void *))[delegate methodForSelector:selector];
-      delegateMethod(delegate, selector, self, success, info);
-    }
+  tellDelegate(delegate, selector, self, success, info);
 }
 
 
@@ -788,16 +810,11 @@ forSaveOperation:(NSSaveOperationType)operation
 
 -(void)runModalPageLayoutWithPrintInfo:(NSPrintInfo *)printInfo delegate:delegate didRunSelector:(SEL)selector contextInfo:(void *)info {
     NSInteger button = [[NSPageLayout pageLayout] runModalWithPrintInfo:printInfo];
-    if ([delegate respondsToSelector:selector]) {
-        // Tell delegate if the print info was updated.
-        void (*delegateMethod)(id, SEL, id, BOOL, void *);
-        delegateMethod = (void (*)(id, SEL, id, BOOL, void *))[delegate methodForSelector:selector];
-        delegateMethod(delegate, selector, self, button == NSOKButton, info);
-    }
+    tellDelegate(delegate, selector, self, button == NSOKButton, info);
 }
 
 -(void)runModalPrintOperation:(NSPrintOperation *)printOperation delegate:delegate didRunSelector:(SEL)selector contextInfo:(void *)info {
-   NSUnimplementedMethod();
+   tellDelegate(delegate,selector,self,[printOperation runOperation],info);
 }
 
 -(NSPrintOperation *)printOperationWithSettings:(NSDictionary *)settings error:(NSError **)error {
@@ -806,20 +823,22 @@ forSaveOperation:(NSSaveOperationType)operation
 }
 
 -(void)printDocumentWithSettings:(NSDictionary *)settings showPrintPanel:(BOOL)showPrintPanel delegate:delegate didPrintSelector:(SEL)selector contextInfo:(void *)contextInfo {
+   BOOL printed=NO;
+
    if([self _isSelectorOverridden:@selector(printShowingPrintPanel:)]){
     [self printShowingPrintPanel:showPrintPanel];
+    printed=YES;
    }
    else {
     NSError          *error=nil;
     NSPrintOperation *operation=[self printOperationWithSettings:settings error:&error];
 
-    if(operation==nil){
-     return;
+    if(operation!=nil){
+     [operation setShowsPrintPanel:showPrintPanel];
+     printed=[operation runOperation];
     }
-    [operation setShowsPrintPanel:showPrintPanel];
-    [operation runOperation];
    }
-// FIX, message delegate
+   tellDelegate(delegate,selector,self,printed,contextInfo);
 }
 
 -(void)close {
@@ -869,12 +888,7 @@ forSaveOperation:(NSSaveOperationType)operation
       OKToClose = YES;
     }
 
-  if ([delegate respondsToSelector:selector])
-    {
-      void (*delegateMethod)(id, SEL, id, BOOL, void *);
-      delegateMethod = (void (*)(id, SEL, id, BOOL, void *))[delegate methodForSelector:selector];
-      delegateMethod(delegate, selector, self, OKToClose, info);
-    }
+  tellDelegate(delegate, selector, self, OKToClose, info);
 }
 
 -(void)shouldCloseWindowController:(NSWindowController *)controller
@@ -888,12 +902,7 @@ forSaveOperation:(NSSaveOperationType)operation
                      shouldCloseSelector:selector
                              contextInfo:info];
     }
-  else if ([delegate respondsToSelector:selector])
-    {
-      void (*delegateMethod)(id, SEL, id, BOOL, void *);
-      delegateMethod = (void (*)(id, SEL, id, BOOL, void *))[delegate methodForSelector:selector];
-      delegateMethod(delegate, selector, self, YES, info);
-    }
+  else tellDelegate(delegate, selector, self, YES, info);
 }
 
 
@@ -993,8 +1002,14 @@ forSaveOperation:(NSSaveOperationType)operation
 }
 
 -(NSString *)fileNameFromRunningSavePanelForSaveOperation:(NSSaveOperationType)operation {
-   NSUnimplementedMethod();
-   return nil;
+   NSSavePanel *panel=[NSSavePanel savePanel];
+   NSString    *extension=[[[NSDocumentController sharedDocumentController] fileExtensionsFromType:[self fileType]] firstObject];
+
+   if(extension!=nil)
+    [panel setRequiredFileType:extension];
+   if(![self prepareSavePanel:panel])
+    return nil;
+   return [panel runModalForDirectory:[[self fileName] stringByDeletingLastPathComponent] file:[[self displayName] lastPathComponent]]?[panel filename]:nil;
 }
 
 -(NSFileWrapper *)fileWrapperRepresentationOfType:(NSString *)type {
@@ -1106,8 +1121,8 @@ forSaveOperation:(NSSaveOperationType)operation
 }
 
 -(NSModalResponse)runModalSavePanel:(NSSavePanel *)savePanel withAccessoryView:(NSView *)accessoryView {
-   NSUnimplementedMethod();
-   return 0;
+   [savePanel setAccessoryView:accessoryView];
+   return [savePanel runModal];
 }
 
 -(NSModalResponse)runModalPageLayoutWithPrintInfo:(NSPrintInfo *)printInfo {
@@ -1126,17 +1141,13 @@ forSaveOperation:(NSSaveOperationType)operation
     BOOL success=[self writeWithBackupToFile:path ofType:_fileType saveOperation:operation];
 
     if(success){
-     if(operation!=NSSaveToOperation)
+     if(operation!=NSSaveToOperation){
       [self setFileName:path];
       [self updateChangeCount:NSChangeCleared];
+     }
     }
 
-    if ([delegate respondsToSelector:selector])
-      {
-        void (*delegateMethod)(id, SEL, id, BOOL, void *);
-        delegateMethod = (void (*)(id, SEL, id, BOOL, void *))[delegate methodForSelector:selector];
-        delegateMethod(delegate, selector, self, success, context);
-      }
+    tellDelegate(delegate, selector, self, success, context);
    }
 }
 
@@ -1161,13 +1172,11 @@ forSaveOperation:(NSSaveOperationType)operation
 }
 
 -(BOOL)writeToFile:(NSString *)path ofType:(NSString *)type originalFile:(NSString *)original saveOperation:(NSSaveOperationType)operation {
-   NSUnimplementedMethod();
-   return 0;
+   return [self writeToFile:path ofType:type];
 }
 
 -(BOOL)writeToURL:(NSURL *)url ofType:(NSString *)type {
-   NSUnimplementedMethod();
-   return 0;
+   return [self writeToFile:[url path] ofType:type];
 }
 
 -(BOOL)writeWithBackupToFile:(NSString *)path ofType:(NSString *)type saveOperation:(NSSaveOperationType)operation {

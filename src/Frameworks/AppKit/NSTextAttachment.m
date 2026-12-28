@@ -16,11 +16,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -initWithFileWrapper:(NSFileWrapper *)fileWrapper {
    _fileWrapper=[fileWrapper retain];
    _cell=[[NSTextAttachmentCell alloc] init];
+   [_cell setAttachment:self];
    return self;
 }
 
 -(void)dealloc {
    [_fileWrapper release];
+   [_cell setAttachment:nil];
    [_cell release];
    [super dealloc];
 }
@@ -41,8 +43,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)setAttachmentCell:(id <NSTextAttachmentCell>)cell {
    cell=[cell retain];
+   [_cell setAttachment:nil];
    [_cell release];
    _cell=cell;
+   [_cell setAttachment:self];
 }
 
 @end

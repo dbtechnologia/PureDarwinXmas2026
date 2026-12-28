@@ -6,6 +6,7 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSScroller.h>
+#import <AppKit/NSScrollView.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSColor.h>
@@ -690,6 +691,16 @@ static void strokeCapsuleOutline(NSRect rect,NSColor *color){
    return _hitPart;
 }
 
+// NSAppKitAdditions.m
+extern NSString *const NSScrollViewWillStartLiveScrollNotification;
+extern NSString *const NSScrollViewDidLiveScrollNotification;
+extern NSString *const NSScrollViewDidEndLiveScrollNotification;
+
+-(void)_pdPostScroll:(NSString *)name {
+   if([[self superview] isKindOfClass:[NSScrollView class]])
+    [[NSNotificationCenter defaultCenter] postNotificationName:name object:[self superview]];
+}
+
 -(void)trackKnob:(NSEvent *)event {
    NSPoint firstPoint=[self convertPoint:[event locationInWindow] fromView:nil];
    NSRect  slotRect=[self rectForPart:NSScrollerKnobSlot];
@@ -699,6 +710,7 @@ static void strokeCapsuleOutline(NSRect rect,NSColor *color){
 
    _dragging=YES;
    [self _startFading];
+   [self _pdPostScroll:NSScrollViewWillStartLiveScrollNotification];
    if([self isVertical])
     totalSize=slotRect.size.height-knobRect.size.height;
    else
@@ -729,9 +741,11 @@ static void strokeCapsuleOutline(NSRect rect,NSColor *color){
     [self setNeedsDisplay:YES];
 
     [self sendAction:_action to:_target];
+    [self _pdPostScroll:NSScrollViewDidLiveScrollNotification];
 
    }while([event type]!=NSLeftMouseUp);
    _dragging=NO;
+   [self _pdPostScroll:NSScrollViewDidEndLiveScrollNotification];
    _hideDeadline=[NSDate timeIntervalSinceReferenceDate]+1.0;
    [self setNeedsDisplay:YES];
 }

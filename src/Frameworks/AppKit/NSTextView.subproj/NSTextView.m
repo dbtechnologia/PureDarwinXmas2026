@@ -2096,11 +2096,29 @@ static NSDictionary *defaultLinkAttributes(void)
 
 
 -(void)copyRuler:sender {
-    NSUnimplementedMethod();
+    NSUInteger    location=[self selectedRange].location;
+    NSPasteboard *pasteboard=[NSPasteboard pasteboardWithName:NSRulerPboard];
+    NSRange       paragraph;
+
+    if([_textStorage length]==0)
+        return;
+    if(location>=[_textStorage length])
+        location=[_textStorage length]-1;
+    paragraph=[[_textStorage string] paragraphRangeForRange:NSMakeRange(location,0)];
+    [pasteboard declareTypes:[NSArray arrayWithObject:NSRulerPboardType] owner:nil];
+    [pasteboard setData:[_textStorage RTFFromRange:paragraph documentAttributes:nil] forType:NSRulerPboardType];
 }
 
 -(void)pasteRuler:sender {
-    NSUnimplementedMethod();
+    NSData             *data=[[NSPasteboard pasteboardWithName:NSRulerPboard] dataForType:NSRulerPboardType];
+    NSAttributedString *text=data!=nil?[[[NSAttributedString alloc] initWithRTF:data documentAttributes:NULL] autorelease]:nil;
+    NSParagraphStyle   *style=[text length]>0?[text attribute:NSParagraphStyleAttributeName atIndex:0 effectiveRange:NULL]:nil;
+    NSRange             range=[[_textStorage string] paragraphRangeForRange:[self selectedRange]];
+
+    if(style==nil || range.length==0 || ![self shouldChangeTextInRange:range replacementString:nil])
+        return;
+    [_textStorage addAttribute:NSParagraphStyleAttributeName value:style range:range];
+    [self didChangeText];
 }
 
 // NSText
@@ -3154,17 +3172,34 @@ static char placeholderKey;
 }
 
 -(NSDragOperation)dragOperationForDraggingInfo:(id <NSDraggingInfo>)info type:(NSString *)type {
-    NSUnimplementedMethod();
-    return 0;
+    if(![self isEditable] || [[info draggingPasteboard] availableTypeFromArray:[NSArray arrayWithObject:type]]==nil)
+        return NSDragOperationNone;
+    if([info draggingSourceOperationMask]&NSDragOperationGeneric)
+        return NSDragOperationGeneric;
+    if([info draggingSourceOperationMask]&NSDragOperationCopy)
+        return NSDragOperationCopy;
+    return NSDragOperationNone;
 }
 
 -(void)cleanUpAfterDragOperation {
-    NSUnimplementedMethod();
 }
 
 -(NSUInteger)characterIndexForPoint:(NSPoint)point {
-    NSUnimplementedMethod();
-    return 0;
+    NSLayoutManager *manager=[self layoutManager];
+    NSPoint          origin=[self textContainerOrigin];
+    NSUInteger       glyph;
+    CGFloat          fraction=0;
+
+    if([_textStorage length]==0)
+        return 0;
+    // the point is on the screen
+    point=[self convertPoint:[[self window] convertScreenToBase:point] fromView:nil];
+    point.x-=origin.x;
+    point.y-=origin.y;
+    glyph=[manager glyphIndexForPoint:point inTextContainer:_textContainer fractionOfDistanceThroughGlyph:&fraction];
+    if(glyph==NSNotFound || glyph>=[manager numberOfGlyphs])
+        return [_textStorage length];
+    return [manager characterIndexForGlyphAtIndex:glyph];
 }
 
 -(void)_setFieldEditorUndoManager:(NSUndoManager *)undoManager
@@ -3414,12 +3449,10 @@ static char placeholderKey;
 
 -(void)setAutomaticSpellingCorrectionEnabled:(BOOL)value {
     _isAutomaticSpellingCorrectionEnabled=value;
-    NSUnimplementedMethod();
 }
 
 -(void)toggleAutomaticSpellingCorrection:sender {
     _isAutomaticSpellingCorrectionEnabled=!_isAutomaticSpellingCorrectionEnabled;
-    NSUnimplementedMethod();
 }
 
 -(NSTextCheckingTypes)enabledTextCheckingTypes {
@@ -3428,7 +3461,6 @@ static char placeholderKey;
 
 -(void)setEnabledTextCheckingTypes:(NSTextCheckingTypes)checkingTypes {
     _enabledTextCheckingTypes=checkingTypes;
-    NSUnimplementedMethod();
 }
 
 -(void)setSpellingState:(NSInteger)value range:(NSRange)characterRange {

@@ -76,31 +76,17 @@
 
 - (id < NSPathControlDelegate >)delegate;
 {
-	NSUnimplementedMethod();
-	return nil;
+	return [[self cell] delegate];
 }
 
 - (void)setDelegate:(id < NSPathControlDelegate >)delegate;
 {
-	NSUnimplementedMethod();
+	[[self cell] setDelegate:delegate];
 }
 
+// a path is not dragged out of the control, so there is nothing to limit
 - (void)setDraggingSourceOperationMask:(NSDragOperation)mask forLocal:(BOOL)isLocal;
 {
-	NSUnimplementedMethod();
-}
-
-- (NSMenu *)menu;
-{
-	NSPathCell *cell = [self cell];
-//	return [cell menu];
-	return nil;
-}
-
-- (void)setMenu:(NSMenu *)menu;
-{
-	NSPathCell *cell = [self cell];
-//	[cell setMenu: menu];
 }
 
 + (void) initialize;

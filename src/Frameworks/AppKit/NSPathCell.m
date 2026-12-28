@@ -35,11 +35,9 @@
 }
 
 - (void)mouseEntered:(NSEvent *)event withFrame:(NSRect)frame inView:(NSView *)view {
-	NSUnimplementedMethod();
 }
 
 - (void)mouseExited:(NSEvent *)event withFrame:(NSRect)frame inView:(NSView *)view {
-	NSUnimplementedMethod();
 }
 
 - (NSArray *)allowedTypes {
@@ -68,12 +66,12 @@
 - (void)setObjectValue:(id <NSCopying>)valueX {
    id value=(id)valueX;
    
-   if([(id)value isKindOfClass: [NSURL class]])
+   if(value==nil || [(id)value isKindOfClass: [NSURL class]])
     [self setURL:(id)value];
    else if([(id)value isKindOfClass: [NSString class]])
     [self setURL:[NSURL fileURLWithPath:(id)value]];
-
-   [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] only accepts URL's and strings, class=%@",[self class], _cmd,[(id)value class]];
+   else
+    [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] only accepts URL's and strings, class=%@",[self class], _cmd,[(id)value class]];
 }
 
 -(NSAttributedString *)placeholderAttributedString {
