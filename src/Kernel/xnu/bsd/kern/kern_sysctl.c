@@ -155,6 +155,7 @@
 
 #include <nfs/nfs_conf.h>
 
+#include <default_pager/default_pager_types.h>
 #include <vm/vm_protos.h>
 #include <vm/vm_page.h>
 #include <vm/vm_pageout_xnu.h>
@@ -4799,7 +4800,25 @@ SYSCTL_QUAD(_vm, OID_AUTO, compressor_swapper_swapout_free_count_low, CTLFLAG_RD
 SYSCTL_QUAD(_vm, OID_AUTO, compressor_swapper_swapout_thrashing_detected, CTLFLAG_RD | CTLFLAG_LOCKED, &vmcs_stats.thrashing_detected, "");
 SYSCTL_QUAD(_vm, OID_AUTO, compressor_swapper_swapout_fragmentation_detected, CTLFLAG_RD | CTLFLAG_LOCKED, &vmcs_stats.fragmentation_detected, "");
 
-SYSCTL_STRING(_vm, OID_AUTO, swapfileprefix, CTLFLAG_RW | CTLFLAG_KERN | CTLFLAG_LOCKED, swapfilename, sizeof(swapfilename) - SWAPFILENAME_INDEX_LEN, "");
+/*
+ * Swap starts off, on macOS launchd turns it on once the swap volume is mounted. Here it is
+ * whoever says where the swap files go that knows the directory is there, so that turns it on.
+ */
+extern int macx_backing_store_compaction(int flags);
+
+static int
+sysctl_swapfileprefix SYSCTL_HANDLER_ARGS
+{
+	int error = sysctl_handle_string(oidp, arg1, arg2, req);
+
+	if (error == 0 && req->newptr && !get_system_inshutdown()) {
+		error = macx_backing_store_compaction(SWAP_COMPACT_ENABLE);
+	}
+	return error;
+}
+
+SYSCTL_PROC(_vm, OID_AUTO, swapfileprefix, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_KERN | CTLFLAG_LOCKED,
+    swapfilename, sizeof(swapfilename) - SWAPFILENAME_INDEX_LEN, sysctl_swapfileprefix, "A", "");
 
 SYSCTL_INT(_vm, OID_AUTO, compressor_timing_enabled, CTLFLAG_RW | CTLFLAG_LOCKED, &vm_compressor_time_thread, 0, "");
 
