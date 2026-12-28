@@ -4,7 +4,8 @@
 The image is attached to the bus asked for (sata, ehci or xhci). The kernel log and the console shell are
 on the serial port, the screen is saved as pictures. With --io the shell writes files larger than the
 page cache can hide, the machine is reset and the checksums are taken again. With --login a password is
-typed at the login window, which ends on the desktop.
+typed at the login window, which ends on the desktop. With --sticks FAT32 sticks are plugged into the running
+system, which has to mount them under /Volumes, read and write them and let go of them.
 """
 import argparse, os, re, socket, subprocess, sys, threading, time
 
@@ -30,6 +31,8 @@ class Machine:
         cmd += ['-device', 'qemu-xhci,id=usb'] if usb == 'xhci' else ['-device', 'usb-ehci,id=usb']
         cmd += (['-device', 'ich9-ahci,id=sata', '-device', 'ide-hd,bus=sata.0,drive=system,bootindex=0']
                 if a.bus == 'sata' else ['-device', 'usb-storage,bus=usb.0,drive=system,bootindex=0'])
+        for i, path in enumerate(a.sticks):
+            cmd += ['-drive', f'if=none,id=stick{i},format=raw,cache=writeback,file={path}']
         cmd += ['-device', 'usb-kbd,bus=usb.0', '-device', 'usb-tablet,bus=usb.0']
         self.q = subprocess.Popen(cmd)
         self.ser = self.connect('serial.sock')
@@ -114,6 +117,41 @@ class Machine:
         self.q.wait(30)
 
 
+def login(m, start):
+    """The console shell after a boot. It asks for the password once the account has one."""
+    for _ in range(3):
+        got = m.wait(rb'user@puredarwin|login: ?|[Pp]assword: ?', 300, start)
+        if not got:
+            return False
+        if got.group(0).startswith(b'user@'):
+            return True
+        start += got.end()
+        m.ser.sendall(b'user\r' if got.group(0).startswith(b'login') else b'xmas2026\r')
+    return bool(m.wait(PROMPT, 60, start))
+
+
+def stick(m, i, check, name):
+    """Plugs stick i in, the volume in it is called STICK<i> and holds the file data."""
+    vol = f'/Volumes/STICK{i}'
+    m.hmp(f'device_add usb-storage,bus=usb.0,drive=stick{i},id=s{i},removable=on')
+    out = m.run(f'n=0; while [ $n -lt 45 ] && ! mount | grep -q {vol}; do sleep 1; n=$((n+1)); done; '
+                f'mount; ls -l {vol}', 90)
+    if not check(out is not None and f' on {vol} ' in out, name + ': mounted by itself'):
+        m.run('ls /dev/disk*; ls -l /System/Library/Filesystems /Volumes; tail -n 60 /var/log/diskarbitrationd.log', 60)
+        return
+    with open(m.a.sticks[i] + '.sum') as f:
+        want = f.read().split()[0]
+    out = m.run(f'cat {vol}/data | cksum', 120)
+    check(want in (out or ''), name + ': the file on it reads back right')
+    out = m.run(f'cp {vol}/data {vol}/copy && sync && cmp {vol}/data {vol}/copy && echo SA""ME', 180)
+    check('SAME' in (out or ''), name + ': a file can be written')
+    m.run(f'cd /; umount {vol}', 60)
+    m.hmp(f'device_del s{i}')
+    time.sleep(8)
+    out = m.run('ls /Volumes; mount', 30)
+    check(out is not None and f' on {vol} ' not in out, name + ': gone after it is pulled out')
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('--disk', required=True)
@@ -125,6 +163,7 @@ def main():
     p.add_argument('--io', action='store_true')
     p.add_argument('--login', action='store_true')
     p.add_argument('--stall', action='store_true', help='make the disk silent for a while, it must recover')
+    p.add_argument('--sticks', nargs='*', default=[], help='images of sticks to plug in, with a .sum file each')
     a = p.parse_args()
     os.makedirs(a.out, exist_ok=True)
     m = Machine(a)
@@ -168,7 +207,7 @@ def main():
         time.sleep(10)
         mark = len(m.text())
         m.hmp('system_reset')
-        if check(m.wait(PROMPT, 300, mark), 'the system starts again after a reset'):
+        if check(login(m, mark), 'the system starts again after a reset'):
             time.sleep(20)
             after = m.run('cd; cksum t1 t2 t3 t4 c1 c2 c3 c4', 900)
             sums = lambda s: re.findall(r'(\d+)\s+(\d+)\s+([tc]\d)\b', s or '')
@@ -176,6 +215,12 @@ def main():
             check(len(sums(before)) == 8 and sums(before) == sums(after),
                   'checksums read from the disk after the reset match')
         m.shot('4-after-reset')
+
+    if up:
+        for i, path in enumerate(a.sticks):
+            stick(m, i, check, f'stick {i} ({os.path.basename(path)})')
+        if a.sticks:
+            m.shot('4-sticks')
 
     stalled = None
     if up and a.stall:
@@ -201,6 +246,8 @@ def main():
     if a.bus == 'sata':
         check(b'NCQ On' in log, 'NCQ is on')
     m.stop()
+    if bad:
+        print('--- end of the serial log\n' + m.text()[-6000:].decode('utf-8', 'replace'))
     print('RESULT', 'failed: ' + ', '.join(bad) if bad else 'passed')
     sys.exit(1 if bad else 0)
 
