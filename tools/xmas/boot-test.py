@@ -12,6 +12,7 @@ the password, the system is shut down at the end with the mouse still in, and th
 """
 import argparse, json, os, re, socket, subprocess, sys, threading, time
 
+RAISED = re.compile(rb'uncaught exception|unrecognized selector|does not recognize selector', re.I)
 PROMPT = re.compile(rb'user@puredarwin')
 BAD = re.compile(rb'panic\(|Queue error|Queued command timeout|I/O error|bulk timeout|bulk transfer timed out|'
                  rb'attempt \d+ failed')
@@ -303,6 +304,49 @@ def desktop(m, check):
     m.key('esc')
 
 
+PANES = ('appearance wallpaper users accessibility boot services kexts session displays network sound power input '
+         'clock about').split()
+
+
+def programs(m, check):
+    """Every pane of Settings, then a text that is not saved. None of it may end a program or raise in one."""
+    dead = []
+    for pane in PANES:
+        m.run(f'defaults write org.puredarwin.Settings OpenPane {pane}; open /Applications/Settings.app', 30)
+        time.sleep(4)
+        m.shot('7-settings-' + pane)
+        if 'alive 0' in (m.run('echo alive $(ps ax | grep -c "[S]ettings.app/Contents/MacOS")', 30) or 'alive 0'):
+            dead.append(pane)
+        m.run('killall Settings', 30)
+        time.sleep(1)
+    check(not dead, 'the panes of Settings open' + (': not ' + ' '.join(dead) if dead else ''))
+
+    before = m.picture('7-text-0')
+    m.run('cd; echo one > note.txt; open note.txt', 30)
+    time.sleep(6)
+    opened = m.picture('7-text-1-open')
+    check(differ(before, opened) > 20000, 'a text file opens in its editor')
+    m.key('x')
+    m.key('meta_l-w')
+    time.sleep(3)
+    asked = m.picture('7-text-2-asks')
+    check(differ(opened, asked) > 2000, 'closing a changed text asks first')
+    m.key('esc')
+    time.sleep(3)
+    check(differ(before, m.picture('7-text-3-kept')) > 20000, 'a cancel keeps the window')
+    m.run('killall TextEditor; rm -f ~/note.txt', 30)
+
+    said = m.text()     # before the command below, which has the words in it
+    out = m.run('grep -rhiE "unimplemented|uncaught exception|unrecognized selector|does not recognize selector" '
+                '/var/log > /tmp/raised 2>/dev/null; cut -c1-300 /tmp/raised | sort | uniq -c | head -n 40; '
+                'echo raised $(wc -l < /tmp/raised)', 60)
+    for line in said.splitlines():
+        if RAISED.search(line):
+            print('LOG', line[:300].decode('utf-8', 'replace'))
+    check(bool(re.search(r'raised\s+0\b', out or '')) and not RAISED.search(said),
+          'no program raised or met a missing method')
+
+
 def mouse(m, check):
     for turn in ('plugged in', 'plugged in again'):
         m.hmp('device_add usb-mouse,bus=usb.0,id=mouse')
@@ -392,6 +436,7 @@ def main():
         m.run('ps ax | tail -n 40', 30)
         if a.desktop:
             desktop(m, check)
+            programs(m, check)
 
     if up and a.io:
         m.run('df -k; id; mount', 60)
