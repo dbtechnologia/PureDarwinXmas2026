@@ -341,6 +341,14 @@ def programs(m, check):
     time.sleep(6)
     opened = m.picture('7-text-1-open')
     check(differ(before, opened) > 20000, 'a text file opens in its editor')
+    dock = (0.1, 0.92, 0.9, 1.0)
+    check(differ(before, opened, *dock) > 20, 'the Dock shows that the editor runs')
+    m.key('meta_l-h')
+    time.sleep(3)
+    check(differ(opened, m.picture('7-text-1-hidden')) > 20000, 'the editor hides')
+    m.run('open ~/note.txt', 30)
+    time.sleep(4)
+    check(differ(before, m.picture('7-text-1-back')) > 20000, 'opening its file again brings the editor back')
     m.key('x')
     m.key('meta_l-w')
     time.sleep(3)
@@ -350,6 +358,8 @@ def programs(m, check):
     time.sleep(3)
     check(differ(before, m.picture('7-text-3-kept')) > 20000, 'a cancel keeps the window')
     m.run('killall TextEditor; rm -f ~/note.txt', 30)
+    time.sleep(5)
+    check(differ(before, m.picture('7-text-4-ended'), *dock) < 20, 'the Dock sees the editor end')
 
     said = m.text()     # before the command below, which has the words in it
     out = m.run('grep -rhiE "unimplemented|uncaught exception|unrecognized selector|does not recognize selector" '
