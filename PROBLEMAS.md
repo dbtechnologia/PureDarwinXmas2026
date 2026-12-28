@@ -26,6 +26,13 @@ Como anotar:
 | [USB-6](#usb-6-metade-dos-movimentos-do-mouse-se-perde) | Metade dos movimentos do mouse se perde | Resolvido no emulador, falta o Dell |
 | [FS-1](#fs-1-pendrive-exfat-ou-ntfs-é-ignorado) | Pendrive exFAT ou NTFS é ignorado | exFAT resolvido no emulador, NTFS aberto |
 | [BOOT-1](#boot-1-som-bluetooth-e-wi-fi-aparecem-tarde) | Som, Bluetooth e Wi-Fi aparecem tarde | Resolvido no emulador |
+| [APP-1](#app-1-um-aplicativo-fecha-sozinho-ao-usar-certas-funções) | Um aplicativo fecha sozinho ao usar certas funções | Resolvido no emulador, nem todos os métodos testados |
+| [APP-2](#app-2-aplicativos-não-percebem-os-outros) | Aplicativos não percebem os outros | Só compilado |
+| [APP-3](#app-3-imagens-não-aparecem-em-textos-rtfd) | Imagens não aparecem em textos RTFD | Só compilado |
+| [APP-4](#app-4-métodos-repetidos-no-appkit) | Métodos repetidos no AppKit | Só compilado |
+| [SOM-1](#som-1-o-sistema-não-toca-sons-de-aviso) | O sistema não toca sons de aviso | Só compilado |
+| [WIFI-1](#wifi-1-aplicativos-não-veem-o-wi-fi) | Aplicativos não veem o Wi-Fi | Só compilado, falta o Dell |
+| [APP-5](#app-5-a-checagem-framework-stubs-acusa-diferença) | A checagem `framework-stubs` acusa diferença | Resolvido |
 | [TESTE-1](#teste-1-a-máquina-virtual-congela-ao-simular-um-pendrive-parado) | A máquina virtual congela ao simular um pendrive parado | Resolvido |
 
 ## USB
@@ -110,6 +117,70 @@ Partes: `AppleUSBEHCI` (USB 2), `RavynXHCIPort` (USB 3), `IOUSBMassStorage` (pen
   livres para a coleção de boot, então Wi-Fi grande e vídeo não cabem nela.
 - **Solução:** o `rc.server` carrega a auxiliar antes dos serviços; áudio e câmera USB foram para a coleção de boot.
   Commits `126a3c7c0` e `6ac1b0807`.
+
+## Aplicativos
+
+Partes: AppKit, `NSWorkspace` e `NSRunningApplication` (ligações entre aplicativos), `AudioToolbox` e `NSSound` (som),
+`CoreWLAN` (Wi-Fi). Tudo em `src/Frameworks`.
+
+### APP-1: Um aplicativo fecha sozinho ao usar certas funções
+
+- **Sintoma:** o aplicativo termina com exceção ao usar uma função comum, como pôr um valor em uma barra de caminho.
+- **Causa (provada no código):** cerca de 130 métodos do AppKit eram só `NSUnimplementedMethod()`, que lança exceção.
+- **Solução:** os métodos foram escritos. Os que ainda lançam são quase só `encodeWithCoder:` de telas. Commit
+  `5c6dd772f`.
+- **Provas:** `xmas-boot.yml`, caso `desktop`, execução 52386848707: todas as seções dos Ajustes abrem, o editor de
+  texto pergunta antes de fechar e nenhum programa lançou exceção. O teste não passa por todos os métodos.
+- **Regra:** não deixe `NSUnimplementedMethod()` em um método que um aplicativo pode chamar. Devolva um valor neutro.
+
+### APP-2: Aplicativos não percebem os outros
+
+- **Sintoma:** ativar, ocultar ou encerrar outro aplicativo por `NSRunningApplication` não tem efeito, e `NSWorkspace`
+  não avisa quando um abre, fecha ou fica ativo.
+- **Causa (provada no código):** não havia canal entre os processos. Dentro de cada aplicativo, o delegate do
+  `NSApplication` recebia só 4 dos 15 avisos.
+- **Solução:** avisos por `notify(3)`, com os nomes no [README.md](README.md), e uma tabela com os 15 avisos do
+  delegate. Commit `5c6dd772f`.
+- **Provas:** só a compilação. Falta um teste que abra, oculte e feche um aplicativo com outro olhando.
+
+### APP-3: Imagens não aparecem em textos RTFD
+
+- **Causa (provada no código):** o leitor de RTF nunca guardava a pasta das imagens, e o texto não media nem desenhava
+  anexos.
+- **Solução:** as duas partes foram ligadas. Commit `5c6dd772f`.
+- **Provas:** só a compilação. Falta abrir um `.rtfd` com uma imagem dentro.
+
+### APP-4: Métodos repetidos no AppKit
+
+- **Sintoma:** uma correção parece não ter efeito. A preferência de repetição de teclas, por exemplo, era ignorada.
+- **Causa (provada no código):** 11 grupos de métodos existiam duas vezes, na classe e em uma categoria. Só uma das
+  cópias vale, sem erro ao compilar.
+- **Solução:** ficou uma cópia de cada. Os pares de `NSSound` são de plataformas diferentes, em `#if`, e estão certos.
+  Commit `5c6dd772f`.
+- **Regra:** antes de criar um método em uma categoria, procure o nome dele em todo o AppKit.
+
+### SOM-1: O sistema não toca sons de aviso
+
+- **Causa (provada no código):** `NSSound`, `NSBeep` e os sons do sistema de `AudioToolbox` não tocavam nada.
+- **Solução:** leitura de WAVE, AIFF, CAF e arquivos Sun, ligada a `NSSound`, `NSBeep` e aos botões. Commits
+  `633c05a24` e `cca2eaa96`. Formatos comprimidos continuam sem suporte em `NSSound`.
+- **Provas:** só a compilação. Nenhum som foi ouvido em um aparelho.
+
+### WIFI-1: Aplicativos não veem o Wi-Fi
+
+- **Causa (provada no código):** `CoreWLAN` não falava com o serviço `pdwifi` nem avisava quando a rede mudava.
+- **Solução:** `CoreWLAN` lê e comanda a placa por `pdwifi` e avisa o delegate de mudanças. Commits `d43c89cbe` e
+  `5c6dd772f`.
+- **Provas:** só a compilação. O QEMU não tem placa Wi-Fi, então falta o Dell.
+
+### APP-5: A checagem `framework-stubs` acusa diferença
+
+- **Sintoma:** "the stub and the built package disagree", com nomes `_OBJC_IVAR_$_...` ou funções internas.
+- **Causa (provada):** uma variável de instância ou função nova ficou visível para fora do framework.
+- **Solução:** `@private` nas variáveis e visibilidade `hidden` nas funções. Commit `071695752`.
+- **Provas:** `xmas-check.yml`, execução 52338745280.
+- **Regra:** só atualize a lista de símbolos se a mudança for proposital. Mudar cabeçalhos ou símbolos públicos do
+  AppKit, AudioToolbox ou CoreWLAN recompila Qt, Skia e Ladybird, e pode passar das 6 horas de limite.
 
 ## Testes
 
