@@ -71,6 +71,21 @@ class Machine:
         self.mon.sendall(line.encode() + b'\n')
         time.sleep(0.05)
 
+    def moved(self):
+        """What the system disk has read and written so far, as the emulator counts it."""
+        self.mon.setblocking(False)
+        try:
+            while self.mon.recv(65536):
+                pass
+        except OSError:
+            pass
+        self.mon.setblocking(True)
+        self.mon.sendall(b'info blockstats\n')
+        time.sleep(1)
+        out = self.mon.recv(65536).decode('utf-8', 'replace')
+        m = re.search(r'system[^\n]*?(rd_bytes=\d+ wr_bytes=\d+)', out)
+        return m.group(1) if m else out[-300:]
+
     def wait(self, rx, timeout, start=0):
         rx = re.compile(rx) if isinstance(rx, bytes) else rx
         end = time.time() + timeout
@@ -236,10 +251,13 @@ def main():
         # the number of reads only makes each take a second, and the driver waits 5
         m.hmp('block_set_io_throttle system 512 0 0 0 0 0')
         threading.Timer(13, lambda: m.hmp('block_set_io_throttle system 0 0 0 0 0 0')).start()
-        # files nothing has read yet, so the reads reach the disk
-        ok = m.run('cat /System/Library/Extensions/*/Contents/MacOS/* | cksum; ls -lR /usr/lib /usr/share | cksum', 240)
+        # what is read may be in memory already, what is written and synced has to reach the disk
+        print('disk before:', m.moved(), flush=True)
+        ok = m.run('cd && dd if=/dev/urandom of=stall bs=1048576 count=32 && cksum stall && sync && cksum stall; '
+                   'cat /System/Library/Extensions/*/Contents/MacOS/* | cksum', 240)
+        print('disk after:', m.moved(), flush=True)
         during = m.text(stalled)
-        check(ok is not None and b'I/O error' not in during, 'reads finish after the disk was silent')
+        check(ok is not None and b'I/O error' not in during, 'reads and writes finish after the disk was silent')
         check(b'reset recovery' in during, 'the driver ran its reset recovery')
 
     if up and not a.io:
