@@ -37,6 +37,11 @@ jobs:
           - { name: "AHCI (NCQ, TRIM)", output: kernel.kexts-ahci }
           - { name: "USB (EHCI, xHCI, storage)", output: kernel.kexts-usb }
           - { name: "Atheros AR9287 Wi-Fi", output: kernel.kexts-atheros }
+          - { name: "Qualcomm Atheros Wi-Fi", output: kernel.kexts-ath10k }
+          - { name: "MediaTek Wi-Fi", output: kernel.kexts-mediatek }
+          - { name: "Ethernet (Intel, Killer, Broadcom)", output: kernel.kexts-ethernet }
+          - { name: "HD Audio", output: kernel.kexts-hdaudio }
+          - { name: "I2C touchpads", output: kernel.kexts-i2c }
           - { name: "Intel graphics", output: kernel.drm-i915 }
     steps:
       - name: Check out
