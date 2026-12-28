@@ -1273,7 +1273,8 @@ ext4_drop_inode(struct ext4node *ep)
 	return 0;
 }
 
-// data: a block of file contents, fresh ones are unwritten extents or the caller zeroes them
+// data: 1 a block of file contents, fresh ones are unwritten extents or the caller zeroes them,
+// 2 a block of a swap file, mapped as written with whatever it holds
 static int
 ext4_ensure_block_alloc(struct ext4node *ep, uint32_t lblk, uint64_t *pblk_out,
     bool *allocated, int data)
@@ -1333,11 +1334,13 @@ ext4_ensure_block_alloc(struct ext4node *ep, uint32_t lblk, uint64_t *pblk_out,
 	if (error)
 		return error;
 	ep->e_last_pblk = pblk;
-	if (data && emp->em_unwritten) {
+	if (data == 2) {
+		ext4_drop_bufs(emp, pblk, 1);
+	} else if (data && emp->em_unwritten) {
 		ext4_drop_bufs(emp, pblk, 1);
 		ep->e_unwritten = 1;
 	}
-	error = ext4_inode_add_block(emp, ep->e_ino, &ep->e_raw, lblk, pblk, data && emp->em_unwritten);
+	error = ext4_inode_add_block(emp, ep->e_ino, &ep->e_raw, lblk, pblk, data == 1 && emp->em_unwritten);
 	if (error) {
 		// never mapped, so it needs no zeroes
 		(void)ext4_free_block(emp, pblk);
@@ -1716,6 +1719,121 @@ ext4_resize_file(struct ext4node *ep, uint64_t new_size)
 		ext4_touch_ctime(&ep->e_raw);
 	ubc_setsize(ep->e_vp, ep->e_size);
 	return ext4_write_inode(emp, ep->e_ino, &ep->e_raw);
+}
+
+#define E4_SWAP_RUNS 4096
+
+// note where the blocks of a swap file are, the caller holds em_fs_lock
+static int
+ext4_swap_map(struct ext4node *ep, uint32_t blocks)
+{
+	struct ext4_swap_run *runs;
+	uint32_t lblk = 0, n = 0;
+	int error = 0;
+
+	runs = (struct ext4_swap_run *)_MALLOC(E4_SWAP_RUNS * sizeof(*runs), M_TEMP, M_WAITOK);
+	if (runs == NULL)
+		return ENOMEM;
+	while (lblk < blocks) {
+		uint64_t pblk = 0;
+		uint32_t run = 0;
+		int unwritten = 0;
+
+		error = ext4_bmap_run(ep->e_mount, ep->e_ino, &ep->e_raw, lblk, blocks - lblk, &pblk, &run, &unwritten);
+		if (error)
+			break;
+		if (pblk == 0 || run == 0 || unwritten) {
+			error = EIO;
+			break;
+		}
+		if (n != 0 && runs[n - 1].pblk + runs[n - 1].count == pblk) {
+			runs[n - 1].count += run;
+		} else if (n == E4_SWAP_RUNS) {
+			error = ENOSPC;
+			break;
+		} else {
+			runs[n].lblk = lblk;
+			runs[n].count = run;
+			runs[n].pblk = pblk;
+			n++;
+		}
+		lblk += run;
+	}
+	if (error) {
+		_FREE(runs, M_TEMP);
+		return error;
+	}
+	ep->e_swap = runs;
+	__atomic_store_n(&ep->e_nswap, n, __ATOMIC_RELEASE);
+	return 0;
+}
+
+// Give an empty file that is to hold swap all its blocks now, so that paging out allocates nothing
+// and starts no transaction. They keep what they held before, only root can open the file. A sixteenth
+// of the filesystem stays free, the kernel tries again with half the size. The caller holds e_tlock
+static int
+ext4_swap_allocate(struct ext4node *ep, uint64_t size)
+{
+	struct ext4mount *emp = ep->e_mount;
+	uint32_t bs = emp->em_blocksize, blocks = (uint32_t)(size / bs), lblk = 0;
+	int error = 0, tries = 0;
+
+	if (size == 0 || size % bs != 0 || size / bs > 0xffffffffu)
+		return EINVAL;
+	if (!(le32(ep->e_raw.i_flags) & EXT4_EXTENTS_FL))
+		return ENOTSUP;
+	ext4_fs_lock(emp);
+	if (ext4_free_blocks_count(emp) < blocks + emp->em_blocks_count / 16)
+		error = ENOSPC;
+	ext4_fs_unlock(emp);
+	if (error)
+		return error;
+
+	while (lblk < blocks) {
+		uint32_t end = blocks - lblk > 64 ? lblk + 64 : blocks;
+		uint64_t pblk;
+
+		ext4_fs_lock(emp);
+		error = ext4_aborted(emp) ? EROFS : 0;
+		while (error == 0 && lblk < end) {
+			error = ext4_ensure_block_alloc(ep, lblk, &pblk, NULL, 2);
+			if (error == 0)
+				lblk++;
+		}
+		// i_size covers the blocks in the transaction that maps them
+		ep->e_raw.i_size_lo = le32((uint32_t)((uint64_t)lblk * bs));
+		ep->e_raw.i_size_high = le32((uint32_t)(((uint64_t)lblk * bs) >> 32));
+		if (!ext4_aborted(emp)) {
+			int werror = ext4_write_inode(emp, ep->e_ino, &ep->e_raw);
+
+			if (error == 0)
+				error = werror;
+		}
+		if (ext4_fs_unlock_retry(emp, error, &tries)) {
+			error = 0;
+			continue;
+		}
+		if (error)
+			break;
+		tries = 0;
+	}
+	if (error == 0) {
+		ext4_fs_lock(emp);
+		error = ext4_swap_map(ep, blocks);
+		ext4_fs_unlock(emp);
+	}
+	if (error && !ext4_aborted(emp)) {
+		// give back what it got
+		int terr;
+
+		tries = 0;
+		do {
+			ext4_fs_lock(emp);
+			ep->e_size = (uint64_t)lblk * bs;
+			terr = ext4_resize_file(ep, 0);
+		} while (ext4_fs_unlock_retry(emp, terr, &tries));
+	}
+	return error;
 }
 
 static int
@@ -2723,6 +2841,8 @@ ext4_vnop_reclaim(struct vnop_reclaim_args *ap)
 	vnode_removefsref(vp);
 	vnode_clearfsnode(vp);
 	if (ep) {
+		if (ep->e_swap != NULL)
+			_FREE(ep->e_swap, M_TEMP);
 		if (ep->e_lock)
 			IOLockFree((IOLock *)ep->e_lock);
 		if (ep->e_tlock)
@@ -3025,10 +3145,22 @@ ext4_vnop_setattr(struct vnop_setattr_args *ap)
 	// an access time from exec or mmap is not worth an error, the file can still be read
 	if (ext4_aborted(emp))
 		return ap->a_vap->va_active == VNODE_ATTR_BIT(va_access_time) ? 0 : EROFS;
+	// the kernel pages to the blocks of a swap file without asking again
+	if (resize && ep->e_nswap != 0)
+		return EPERM;
 	if (resize) {
 		off_t new_size = (off_t)ap->a_vap->va_data_size;
 
 		IORWLockWrite((IORWLock *)ep->e_tlock);
+		// this is how vm_swapfile_preallocate asks for a swap file
+		if (new_size > 0 && ext4_size_snapshot(ep) == 0 && (ap->a_vap->va_vaflags & IO_NOZEROFILL) &&
+		    vfs_context_pid(ap->a_context) == 0) {
+			error = ext4_swap_allocate(ep, (uint64_t)new_size);
+			if (error) {
+				IORWLockUnlock((IORWLock *)ep->e_tlock);
+				return error;
+			}
+		}
 		if (new_size == 0 && ext4_size_snapshot(ep) != 0) {
 			ep->e_replaced = 1;
 			ep->e_replaced_tid = ext4_jnl_open_tid(emp);
@@ -3251,12 +3383,51 @@ ext4_vnop_pageout(struct vnop_pageout_args *ap)
 	return ext4_vnop_pageout_impl(ap);
 }
 
+// the blocks of a swap file, without em_fs_lock: who holds it may be waiting for memory
+static int
+ext4_swap_blockmap(struct vnop_blockmap_args *ap)
+{
+	struct ext4node *ep = VTOE(ap->a_vp);
+	struct ext4mount *emp = ep->e_mount;
+	uint32_t bs = emp->em_blocksize, lo = 0, hi = ep->e_nswap, lblk, off;
+	const struct ext4_swap_run *r;
+
+	if (ap->a_bpn == NULL)
+		return 0;
+	if ((ap->a_flags & VNODE_WRITE) && ext4_aborted(emp))
+		return EROFS;
+	if (ap->a_foffset < 0 || (uint64_t)ap->a_foffset / bs > 0xffffffffu)
+		return EINVAL;
+	lblk = (uint32_t)(ap->a_foffset / bs);
+	off = (uint32_t)(ap->a_foffset % bs);
+	while (hi - lo > 1) {
+		uint32_t mid = lo + (hi - lo) / 2;
+
+		if (ep->e_swap[mid].lblk <= lblk)
+			lo = mid;
+		else
+			hi = mid;
+	}
+	r = &ep->e_swap[lo];
+	if (lblk - r->lblk >= r->count)
+		return EINVAL;
+	*ap->a_bpn = (daddr64_t)((r->pblk + (lblk - r->lblk)) * (bs / emp->em_dev_bsize) + off / emp->em_dev_bsize);
+	if (ap->a_run) {
+		uint64_t left = (uint64_t)(r->count - (lblk - r->lblk)) * bs - off;
+
+		*ap->a_run = ap->a_size != 0 && left > ap->a_size ? ap->a_size : (size_t)left;
+	}
+	return 0;
+}
+
 static int
 ext4_vnop_blockmap(struct vnop_blockmap_args *ap)
 {
 	struct ext4mount *emp = VTOE(ap->a_vp)->e_mount;
 	int error, tries = 0;
 
+	if (__atomic_load_n(&VTOE(ap->a_vp)->e_nswap, __ATOMIC_ACQUIRE) != 0)
+		return ext4_swap_blockmap(ap);
 	do {
 		ext4_fs_lock(emp);
 		error = ext4_vnop_blockmap_impl(ap);

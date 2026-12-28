@@ -362,6 +362,11 @@ struct ext4mount {
 };
 
 /* in-core inode (attached to vnode fsnode) */
+struct ext4_swap_run {
+	uint32_t lblk, count;
+	uint64_t pblk;
+};
+
 struct ext4node {
 	struct ext4mount *e_mount;
 	vnode_t           e_vp;
@@ -390,6 +395,9 @@ struct ext4node {
 	int               e_data_error; // why the last conversion failed, for fsync
 	int               e_unwritten;  // the file may have unwritten extents
 	int               e_mapped;     // some process has the file mapped, see ext4_mapped_io
+	// a swap file: where its blocks are, fixed when it is made, so that paging never waits for em_fs_lock
+	struct ext4_swap_run *e_swap;
+	uint32_t          e_nswap;      // runs in e_swap, 0 for every other file
 	uint32_t          e_xflags;     // BSD flags ext4 has no inode bit for, kept in trusted.bsdflags
 	uint32_t          e_dir_seq;    // directories: counts removed and replaced names, see ext4_vnop_lookup
 	uint32_t          e_dbg_last_lblk; /* diagnostic: last logical block logged */

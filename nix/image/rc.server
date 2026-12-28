@@ -5,6 +5,10 @@
 # follows, /etc, the setuid programs and the links, and an activation that was cut off is finished
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 act=/nix/var/pd-activate
+# The kernel makes its swap files here when memory runs out, up to 1 GB each. Without the directory it cannot, and
+# only compresses. Those of the last boot are of no use any more
+mkdir -p /private/var/vm && chmod 755 /private/var/vm && rm -f /private/var/vm/swapfile* &&
+  sysctl vm.swapfileprefix=/private/var/vm/swapfile > /dev/null
 run=$(readlink /run/current-system)
 # the drivers of the auxiliary KC (graphics, Wi-Fi) start here, before the daemons that wait for them. A driver that
 # hangs holds the boot for 10 s at most, the load goes on behind it. After it org.puredarwin.pdkext finds nothing to do
