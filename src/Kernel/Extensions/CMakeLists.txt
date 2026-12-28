@@ -145,6 +145,7 @@ add_subdirectory(Media/PDUSBVideo)
 add_subdirectory(Core/corecrypto)
 add_subdirectory(Filesystems/ext4)
 add_subdirectory(Filesystems/cd9660)
+add_subdirectory(Filesystems/exfat)
 add_subdirectory(Core/PDAuxHello)
 add_subdirectory(Filesystems/msdosfs)
 add_subdirectory(Filesystems/apfs)
@@ -207,7 +208,7 @@ add_dependencies(kexts
     IOHIDFamily.kext IONetworkingFamily.kext PDE1000.kext
     IO80211Family.kext PDQwx.kext
     IOAudioFamily.kext RavynHDAudio.kext PDUSBAudio.kext PDUSBVideo.kext
-    corecrypto.kext ext4.kext msdosfs.kext cd9660.kext PDAuxHello.kext apfs.kext HFSEncodings.kext hfs.kext
+    corecrypto.kext ext4.kext msdosfs.kext exfat.kext cd9660.kext PDAuxHello.kext apfs.kext HFSEncodings.kext hfs.kext
     AppleFileSystemDriver.kext Ext4FileSystemDriver.kext ApfsFileSystemDriver.kext
 )
 if(PUREDARWIN_ARCH STREQUAL "x86_64")

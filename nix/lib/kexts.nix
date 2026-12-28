@@ -44,6 +44,7 @@ in
     arches = x86; kc = x86; }
   { name = "ext4.kext"; dir = "ext4"; arches = all; kc = x86; }
   { name = "msdosfs.kext"; dir = "msdosfs"; arches = all; kc = x86; }
+  { name = "exfat.kext"; dir = "exfat"; arches = x86; kc = x86; }
   { name = "cd9660.kext"; dir = "cd9660"; arches = x86; kc = x86; }
   { name = "apfs.kext"; dir = "apfs"; extra = [ "projects/libapfsrw" ]; arches = all; kc = x86; }
   { name = "HFSEncodings.kext"; dir = "HFSEncodings"; headers = [ "hfs" ]; arches = all; kc = x86; }

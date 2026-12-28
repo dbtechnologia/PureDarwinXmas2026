@@ -2,7 +2,7 @@
 # The userland cmake targets, one list for x86_64, the no-X image and riscv64. The install step expects
 # every target it was given, so a command added here reaches all of them at once
 {
-  cli = [ "sw_vers" "doubleagentd" "ps" "killall" "pkill" "mkfile" "sync" "sysctl" "vm_stat" "hostinfo" "dmesg" "purge" "cpuctl" "mean" "reboot" "halt" "poweroff" "shutdown" "netsetup" "wslinit" "ping" "ntpd" "ntpq" "sntp" "netstat" "ifconfig" "wifiutil" "startx" "mousemon" "mount" "umount" "ext4tool" "ext4_util" "hfs_util" "msdos_util" "apfs_util" "mdnsd" "pdpowerd" "pd-dmesg-save" "pdkext" "drmprobe" "lsof" "lspci" "ip" "sh" "gpt" "sandbox-exec" ]
+  cli = [ "sw_vers" "doubleagentd" "ps" "killall" "pkill" "mkfile" "sync" "sysctl" "vm_stat" "hostinfo" "dmesg" "purge" "cpuctl" "mean" "reboot" "halt" "poweroff" "shutdown" "netsetup" "wslinit" "ping" "ntpd" "ntpq" "sntp" "netstat" "ifconfig" "wifiutil" "startx" "mousemon" "mount" "umount" "ext4tool" "ext4_util" "hfs_util" "msdos_util" "exfat_util" "apfs_util" "mdnsd" "pdpowerd" "pd-dmesg-save" "pdkext" "drmprobe" "lsof" "lspci" "ip" "sh" "gpt" "sandbox-exec" ]
     # shell_cmds, with tsort, uuencode and uudecode
     ++ [ "basename" "chown" "dirname" "echo" "false" "getopt" "hostname" "jot" "kill" "logname" "mktemp" "nice" "nohup" "passwd" "printenv" "pwd" "renice" "seq" "shlock" "sleep" "tee" "test_cmd" "true" "tsort" "uname" "yes" "uuencode" "uudecode" ]
     # text_cmds

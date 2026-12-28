@@ -168,6 +168,9 @@ let
     # the PDPowerVR user-client uAPI header, shared with the kext, used by the
     # puredarwingop DDX's scanout path (pdscanout.c).
     "src/Kernel/Extensions/Graphics/PDPowerVR/include/pd_pvr_uapi.h"
+    # the exFAT reader, shared with the kext, built into exfat.util
+    "src/Kernel/Extensions/Filesystems/exfat/exfat_core.c"
+    "src/Kernel/Extensions/Filesystems/exfat/exfat_core.h"
     # the apple80211 request ABI, shared with IO80211Family, used by wifiutil
     "src/Kernel/Extensions/Wireless/IO80211Family/apple80211_ioctl.h"
     # sandbox-exec builds libsandbox's SBPL compiler into itself

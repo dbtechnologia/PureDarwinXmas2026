@@ -32,6 +32,7 @@ rec {
       name = "puredarwin-kexts-usb";
       paths = [ kextBuilds.IOUSBFamily kextBuilds.RavynXHCIPort ];
     };
+    kexts-exfat = kextBuilds.exfat;
     kexts-atheros = kextBuilds.PDFBSDath;
     kexts-ath10k = kextBuilds.PDFBSDath10k;
     kexts-mediatek = kextBuilds.PDFBSDmt76;

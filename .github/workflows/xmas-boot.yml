@@ -29,6 +29,7 @@ jobs:
           - { name: ehci-8g, args: "--bus ehci --mem 8192 --login --sticks fat32-mbr.img fat32-plain.img" }
           - { name: xhci-2g, args: "--bus xhci --mem 2048 --stall" }
           - { name: xhci-8g, args: "--bus xhci --mem 8192 --cpu Haswell-noTSX,vendor=GenuineIntel --login --sticks fat32-mbr.img fat32-plain.img" }
+          - { name: exfat, args: "--bus xhci --mem 4096 --login --sticks exfat-mbr.img exfat-plain.img" }
     steps:
       - name: Make room
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
@@ -39,7 +40,7 @@ jobs:
       - name: Install QEMU
         run: |
           sudo apt-get update -q
-          sudo apt-get install -qy --no-install-recommends qemu-system-x86 ovmf mtools zstd socat netpbm fdisk
+          sudo apt-get install -qy --no-install-recommends qemu-system-x86 ovmf mtools zstd socat netpbm fdisk exfatprogs exfat-fuse
           sudo chmod 666 /dev/kvm
 
       - name: Get the image
@@ -70,6 +71,38 @@ jobs:
           mcopy -i fat32-mbr.img@@1M data ::/data
           mcopy -i fat32-plain.img data ::/data
           cksum data | tee fat32-mbr.img.sum > fat32-plain.img.sum
+
+      - name: Make the exFAT sticks to plug in
+        if: matrix.name == 'exfat'
+        run: |
+          truncate -s 2G exfat-mbr.img
+          truncate -s 1G exfat-plain.img
+          echo '2048,,7' | sfdisk -q exfat-mbr.img
+          i=0
+          for image in exfat-mbr.img exfat-plain.img; do
+            offset=0
+            [ $image = exfat-mbr.img ] && offset=1048576
+            dev=$(sudo losetup -f --show -o $offset $image)
+            sudo mkfs.exfat -L STICK$i $dev
+            mkdir -p mnt
+            sudo mount.exfat-fuse $dev mnt
+            sudo mkdir mnt/many
+            for n in $(seq 299); do
+              head -c 4000 /dev/urandom | sudo tee "mnt/many/a file with a rather long name, number $n.txt" > /dev/null
+            done
+            head -c 4000 /dev/urandom | sudo tee "mnt/many/Fotos de férias à beira-mar.txt" > /dev/null
+            # written in turns with another file, so that it lies in pieces
+            split -b 4000000 data piece.
+            for piece in piece.*; do
+              cat $piece | sudo tee -a mnt/data > /dev/null
+              cat $piece | sudo tee -a mnt/other > /dev/null
+            done
+            rm piece.*
+            sudo umount mnt
+            sudo losetup -d $dev
+            cp fat32-mbr.img.sum $image.sum
+            i=$((i+1))
+          done
 
       - name: Boot
         run: |

@@ -4,8 +4,8 @@
 The image is attached to the bus asked for (sata, ehci or xhci). The kernel log and the console shell are
 on the serial port, the screen is saved as pictures. With --io the shell writes files larger than the
 page cache can hide, the machine is reset and the checksums are taken again. With --login a password is
-typed at the login window, which ends on the desktop. With --sticks FAT32 sticks are plugged into the running
-system, which has to mount them under /Volumes, read and write them and let go of them.
+typed at the login window, which ends on the desktop. With --sticks FAT32 and exFAT sticks are plugged into the
+running system, which has to mount them under /Volumes, read them, write to the FAT32 ones and let go of them.
 """
 import argparse, os, re, socket, subprocess, sys, threading, time
 
@@ -143,8 +143,15 @@ def stick(m, i, check, name):
         want = f.read().split()[0]
     out = m.run(f'cat {vol}/data | cksum', 120)
     check(want in (out or ''), name + ': the file on it reads back right')
-    out = m.run(f'cp {vol}/data {vol}/copy && sync && cmp {vol}/data {vol}/copy && echo SA""ME', 180)
-    check('SAME' in (out or ''), name + ': a file can be written')
+    if os.path.basename(m.a.sticks[i]).startswith('exfat'):
+        # read only so far. The folder many has 300 small files with long names, one of them with accents
+        out = m.run(f'echo files $(ls {vol}/many | wc -l) sum $(cat {vol}/many/* | wc -c); '
+                    f'touch {vol}/new || echo RE""FUSED', 120)
+        check(bool(re.search(r'files\s+300\s+sum\s+1200000\b', out or '')), name + ': a folder of 300 files reads back')
+        check('REFUSED' in (out or ''), name + ': writing is refused')
+    else:
+        out = m.run(f'cp {vol}/data {vol}/copy && sync && cmp {vol}/data {vol}/copy && echo SA""ME', 180)
+        check('SAME' in (out or ''), name + ': a file can be written')
     m.run(f'cd /; umount {vol}', 60)
     m.hmp(f'device_del s{i}')
     time.sleep(8)

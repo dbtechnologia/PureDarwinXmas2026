@@ -22,6 +22,7 @@
     "IOATABlockStorage.kext"
     "ext4.kext"
     "msdosfs.kext"
+    "exfat.kext"
     "cd9660.kext"
     "apfs.kext"
     "HFSEncodings.kext"

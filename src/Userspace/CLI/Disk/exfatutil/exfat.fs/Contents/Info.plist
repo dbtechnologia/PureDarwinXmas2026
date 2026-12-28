@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>English</string>
+	<key>CFBundleIdentifier</key>
+	<string>org.puredarwin.filesystems.exfat</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>exfat</string>
+	<key>CFBundlePackageType</key>
+	<string>fsbd</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0</string>
+	<key>CFBundleSignature</key>
+	<string>????</string>
+	<!-- the partition types of exFAT are shared with other file systems, so any leaf is looked at -->
+	<key>FSMediaTypes</key>
+	<dict>
+		<key></key>
+		<dict>
+			<key>FSMediaProperties</key>
+			<dict>
+				<key>Leaf</key>
+				<true/>
+			</dict>
+			<key>FSProbeArguments</key>
+			<string>-p</string>
+			<key>FSProbeExecutable</key>
+			<string>exfat.util</string>
+			<key>FSProbeOrder</key>
+			<integer>160</integer>
+		</dict>
+	</dict>
+	<!-- FSName is what /sbin/mount -t gets, no repair tool so volumes mount as they are -->
+	<key>FSPersonalities</key>
+	<dict>
+		<key>ExFAT</key>
+		<dict>
+			<key>FSName</key>
+			<string>exfat</string>
+			<key>FSProbeExecutable</key>
+			<string>exfat.util</string>
+		</dict>
+	</dict>
+</dict>
+</plist>

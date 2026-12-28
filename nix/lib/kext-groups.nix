@@ -12,6 +12,7 @@
   cd9660 = "Filesystems";
   corecrypto = "Core";
   ext4 = "Filesystems";
+  exfat = "Filesystems";
   Ext4FileSystemDriver = "Filesystems";
   GMetric = "Core";
   GTrace = "Core";
