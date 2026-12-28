@@ -75,5 +75,7 @@
     "PDControlVault.kext"
     "IOAudioFamily.kext"
     "RavynHDAudio.kext"
+    "PDUSBAudio.kext"
+    "PDUSBVideo.kext"
     "PDEventFD.kext"
 ]
