@@ -34,6 +34,10 @@ SOFTWARE. */
 #import <fontconfig.h>
 #import <CoreText/CoreText.h>
 #import <WindowServer/rpc.h>
+#if defined(__APPLE__)
+#include <dispatch/dispatch.h>
+#include <dlfcn.h>
+#endif
 
 #define MENU_BAR_HEIGHT 24  // exclude from visibleFrame height
 
@@ -427,8 +431,22 @@ static NSUInteger lastModifierFlags;
    return standard;
 }
 
-// there is no alert sound yet, so NSBeep is silent
+// the alert is AudioToolbox's, loaded at the first beep: most apps never play a sound
 -(void)beep {
+#if defined(__APPLE__)
+   static void (*play)(uint32_t);
+   static dispatch_once_t once;
+
+   dispatch_once(&once,^{
+    void *toolbox=dlopen("/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox",RTLD_LAZY);
+
+    if(toolbox!=NULL)
+     play=dlsym(toolbox,"AudioServicesPlayAlertSound");
+   });
+   // kSystemSoundID_UserPreferredAlert
+   if(play!=NULL)
+    play(0x1000);
+#endif
 }
 
 // the installed families and faces are CoreText's, the names it answers for other families are not listed

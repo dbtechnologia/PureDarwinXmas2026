@@ -13,6 +13,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSRaise.h>
+#import <AppKit/NSSound.h>
 #import <AppKit/NSFont.h>
 #import <AppKit/NSFontManager.h>
 
@@ -269,6 +270,7 @@ extern BOOL PDShiftedKeyIs(NSEvent *event,NSString *key);
 
    [[self cell] setState:[[self cell] nextState]];
 
+   [[self sound] play];
    [self sendAction:[self action] to:[self target]];
 
    [self highlight:NO];

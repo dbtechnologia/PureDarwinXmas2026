@@ -20,6 +20,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSPathUtilities.h>
 #import <Foundation/NSValue.h>
 #import <Foundation/NSTask.h>
+#import <Foundation/NSThread.h>
+#import <Foundation/NSURL.h>
+#if defined(__APPLE__)
+#include <dispatch/dispatch.h>
+#endif
 #include <sys/param.h>
 #if defined(__linux__)
 #include <mntent.h>
@@ -104,6 +109,23 @@ static void PDNoteLaunched(NSString *path)
     [PDLaunchedApplications() addObject:entry];
 }
 
+#if defined(__APPLE__)
+// libdispatch's source over EVFILT_FS and its mount and unmount flags, from its private header
+extern const struct dispatch_source_type_s _dispatch_source_type_vfs;
+enum { PDVolumeMounted=0x0008, PDVolumeUnmounted=0x0010 };
+
+@interface NSWorkspace(PDVolumes)
+-(void)_pdWatchVolumes;
+@end
+
+static NSDictionary *PDVolumeInfo(NSString *path) {
+   NSString *name=[path isEqualToString:@"/"]?path:[path lastPathComponent];
+
+   return [NSDictionary dictionaryWithObjectsAndKeys:path,@"NSDevicePath",name,NSWorkspaceVolumeLocalizedNameKey,
+     [NSURL fileURLWithPath:path isDirectory:YES],NSWorkspaceVolumeURLKey,nil];
+}
+#endif
+
 @implementation NSWorkspace
 
 
@@ -117,8 +139,45 @@ static void PDNoteLaunched(NSString *path)
 }
 
 -(NSNotificationCenter *)notificationCenter {
+#if defined(__APPLE__)
+   // the volume notifications come on the main thread, to that thread's workspace
+   if([NSThread isMainThread]){
+    static BOOL watching=NO;
+
+    if(!watching){
+     watching=YES;
+     [self _pdWatchVolumes];
+    }
+   }
+#endif
    return _notificationCenter;
 }
+
+#if defined(__APPLE__)
+// the kernel says that something was mounted or unmounted, the mount table before and after says what
+-(void)_pdWatchVolumes {
+   dispatch_source_t source=dispatch_source_create(&_dispatch_source_type_vfs,0,PDVolumeMounted|PDVolumeUnmounted,dispatch_get_main_queue());
+   __block NSArray *known=[[self mountedLocalVolumePaths] retain];
+
+   if(source==NULL)
+    return;
+   dispatch_source_set_event_handler(source,^{
+    NSAutoreleasePool *pool=[NSAutoreleasePool new];
+    NSArray *before=known,*now=[self mountedLocalVolumePaths];
+
+    known=[now retain];
+    for(NSString *path in before)
+     if(![now containsObject:path])
+      [_notificationCenter postNotificationName:NSWorkspaceDidUnmountNotification object:self userInfo:PDVolumeInfo(path)];
+    for(NSString *path in now)
+     if(![before containsObject:path])
+      [_notificationCenter postNotificationName:NSWorkspaceDidMountNotification object:self userInfo:PDVolumeInfo(path)];
+    [before release];
+    [pool release];
+   });
+   dispatch_resume(source);
+}
+#endif
 
 /* No icon theme is installed, so the generic icons are drawn rather than
  * loaded. Distinguishing a folder from a document is the part that matters:
@@ -670,6 +729,11 @@ static BOOL argonMountForPath(const char *path, char *source, size_t sourceSize,
 -(BOOL)unmountAndEjectDeviceAtPath:(NSString *)path {
    if([path length]==0)
     return NO;
+
+#if defined(__APPLE__)
+   if([[self mountedLocalVolumePaths] containsObject:path])
+    [_notificationCenter postNotificationName:NSWorkspaceWillUnmountNotification object:self userInfo:PDVolumeInfo(path)];
+#endif
 
    // a disk image goes through hdiutil, which also ends the process serving it
    NSString *hdiutil=@"/usr/bin/hdiutil";
