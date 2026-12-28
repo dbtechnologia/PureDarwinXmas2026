@@ -1,6 +1,6 @@
 /*
  * Copyright 2026, PureDarwin Project. All rights reserved.
- * Distributed under the terms of the MIT License.
+ * SPDX-License-Identifier: MIT
  */
 // included ahead of every mt76 source, after pd_lkpi_pre.h
 #ifndef _PD_MT76_PRE_H

@@ -1,6 +1,6 @@
 /*
  * Copyright 2026, PureDarwin Project. All rights reserved.
- * Distributed under the terms of the MIT License.
+ * SPDX-License-Identifier: MIT
  */
 // the reflected crc32 table (polynomial 0xedb88320) behind linuxkpi's crc32_le
 
