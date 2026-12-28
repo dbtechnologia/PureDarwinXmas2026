@@ -183,4 +183,115 @@
 "Show Hidden Files" = "Versteckte Dateien einblenden";
 
 /* No comment provided by engineer. */
-"Hide Hidden Files" = "Versteckte Dateien ausblenden";
+"%.1f MB" = "%.1f MB";
+
+/* No comment provided by engineer. */
+"%.2f GB" = "%.2f GB";
+
+/* No comment provided by engineer. */
+"%llu KB" = "%llu KB";
+
+/* No comment provided by engineer. */
+"%@ of %@" = "%@ von %@";
+
+/* No comment provided by engineer. */
+"%@, %@ available" = "%@, %@ verfügbar";
+
+/* No comment provided by engineer. */
+"%lu of %lu selected" = "%lu von %lu ausgewählt";
+
+/* No comment provided by engineer. */
+"Ask before emptying the Trash" = "Vor dem Entleeren des Papierkorbs fragen";
+
+/* No comment provided by engineer. */
+"Cancelling…" = "Wird abgebrochen …";
+
+/* No comment provided by engineer. */
+"Copy Path" = "Pfad kopieren";
+
+/* No comment provided by engineer. */
+"Copying %lu items to “%@”" = "%lu Objekte werden nach „%@“ kopiert";
+
+/* No comment provided by engineer. */
+"Copying “%@” to “%@”" = "„%@“ wird nach „%@“ kopiert";
+
+/* No comment provided by engineer. */
+"Deleting %lu items" = "%lu Objekte werden gelöscht";
+
+/* No comment provided by engineer. */
+"Deleting “%@”" = "„%@“ wird gelöscht";
+
+/* No comment provided by engineer. */
+"Extra Large" = "Sehr groß";
+
+/* No comment provided by engineer. */
+"Files and folders" = "Dateien und Ordner";
+
+/* No comment provided by engineer. */
+"Finder Settings…" = "Finder-Einstellungen …";
+
+/* No comment provided by engineer. */
+"Icon Size" = "Symbolgröße";
+
+/* No comment provided by engineer. */
+"Icon size in windows:" = "Symbolgröße in Fenstern:";
+
+/* No comment provided by engineer. */
+"Icon size on the desktop:" = "Symbolgröße auf dem Schreibtisch:";
+
+/* No comment provided by engineer. */
+"In windows:" = "In Fenstern:";
+
+/* No comment provided by engineer. */
+"Keep folders on top" = "Ordner zuerst anzeigen";
+
+/* No comment provided by engineer. */
+"Large" = "Groß";
+
+/* No comment provided by engineer. */
+"Medium" = "Mittel";
+
+/* No comment provided by engineer. */
+"Small" = "Klein";
+
+/* No comment provided by engineer. */
+"Move" = "Bewegen";
+
+/* No comment provided by engineer. */
+"Moving %lu items to “%@”" = "%lu Objekte werden nach „%@“ bewegt";
+
+/* No comment provided by engineer. */
+"Moving “%@” to “%@”" = "„%@“ wird nach „%@“ bewegt";
+
+/* No comment provided by engineer. */
+"New windows show:" = "Neue Fenster zeigen:";
+
+/* No comment provided by engineer. */
+"Open in New Window" = "In neuem Fenster öffnen";
+
+/* No comment provided by engineer. */
+"Preparing…" = "Wird vorbereitet …";
+
+/* No comment provided by engineer. */
+"Show Items on Desktop" = "Objekte auf dem Schreibtisch anzeigen";
+
+/* No comment provided by engineer. */
+"Show Path Bar" = "Pfadleiste anzeigen";
+
+/* No comment provided by engineer. */
+"Show Status Bar" = "Statusleiste anzeigen";
+
+/* No comment provided by engineer. */
+"Show filename extensions" = "Dateiendungen anzeigen";
+
+/* No comment provided by engineer. */
+"Show hidden files" = "Versteckte Dateien anzeigen";
+
+/* No comment provided by engineer. */
+"Show path bar" = "Pfadleiste anzeigen";
+
+/* No comment provided by engineer. */
+"Show status bar" = "Statusleiste anzeigen";
+
+/* No comment provided by engineer. */
+"Trash:" = "Papierkorb:";

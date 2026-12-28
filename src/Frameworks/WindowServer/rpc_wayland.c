@@ -1253,10 +1253,16 @@ static void windowApplyLayerGeometry(struct wsWindow *window, uint32_t layer) {
         if (anchor & (ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM))
             zone = (int32_t)window->h;
     }
-    // the dock is narrower than the screen but still keeps windows above its top edge
-    if (window->level >= kWSDockLevel && window->level < kWSMainMenuLevel &&
-        anchor == ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM)
-        zone = (int32_t)(window->h + bottomGap);
+    // the dock is shorter than its edge but still keeps windows clear of it. One that hides sits a level higher and
+    // lies over them
+    if (window->level == kWSDockLevel) {
+        if (anchor == ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM)
+            zone = (int32_t)(window->h + bottomGap);
+        else if (leftGap + slack < rightGap)
+            zone = (int32_t)(window->w + leftGap);
+        else if (rightGap + slack < leftGap)
+            zone = (int32_t)(window->w + rightGap);
+    }
 
     if (getenv("PD_WS_TRACE") != NULL) {
         fprintf(stderr,

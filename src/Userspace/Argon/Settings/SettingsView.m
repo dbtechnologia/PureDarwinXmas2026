@@ -933,6 +933,9 @@ static void drawCapsule(NSRect b, BOOL primary)
     NSString *look = PDGlobalPref(@"AppleInterfaceStyle") ? @"dark" : [PDGlobalPref(@"AppleInterfaceStyleSwitchesAutomatically") boolValue] ? @"auto" : @"light";
     CGFloat size = PDPref(PDDockDomain, @"TileSize") ? [PDPref(PDDockDomain, @"TileSize") doubleValue] : 48;
     BOOL magnify = PDPref(PDDockDomain, @"Magnify") ? [PDPref(PDDockDomain, @"Magnify") boolValue] : YES;
+    BOOL dots = PDPref(PDDockDomain, @"Indicators") ? [PDPref(PDDockDomain, @"Indicators") boolValue] : YES;
+    NSArray *edges = @[ @"bottom", @"left", @"right" ];
+    NSUInteger position = [edges indexOfObject:PDPref(PDDockDomain, @"Position") ?: @"bottom"];
 
     y = [self title:NSLocalizedString(@"Theme", @"") at:y];
     y = [self card:@[
@@ -1025,6 +1028,18 @@ static void drawCapsule(NSRect b, BOOL primary)
         }],
         [self switchRow:NSLocalizedString(@"Magnify on hover", @"") sub:nil code:NO dot:nil on:magnify enabled:YES toggle:^(BOOL on) {
             PDSetPref(PDDockDomain, @"Magnify", @(on));
+            [self setNeedsDisplay:YES];
+        }],
+        [self popupRow:NSLocalizedString(@"Position on screen", @"") items:@[ NSLocalizedString(@"Bottom", @""), NSLocalizedString(@"Left", @""), NSLocalizedString(@"Right", @"") ] selected:position == NSNotFound ? 0 : position pick:^(NSUInteger i) {
+            PDSetPref(PDDockDomain, @"Position", edges[i]);
+            [self setNeedsDisplay:YES];
+        }],
+        [self switchRow:NSLocalizedString(@"Hide automatically", @"") sub:nil code:NO dot:nil on:[PDPref(PDDockDomain, @"AutoHide") boolValue] enabled:YES toggle:^(BOOL on) {
+            PDSetPref(PDDockDomain, @"AutoHide", @(on));
+            [self setNeedsDisplay:YES];
+        }],
+        [self switchRow:NSLocalizedString(@"Show dots for open apps", @"") sub:nil code:NO dot:nil on:dots enabled:YES toggle:^(BOOL on) {
+            PDSetPref(PDDockDomain, @"Indicators", @(on));
             [self setNeedsDisplay:YES];
         }],
     ] at:y];
@@ -2186,9 +2201,19 @@ static NSDictionary *compositorMode(CGDisplayModeRef m)
     if (_keepCompositor && CGBeginDisplayConfiguration(&config) == kCGErrorSuccess)
         CGCompleteDisplayConfiguration(config, kCGConfigureForSession);
     [self endModeConfirmation];
-    if (m != nil && key != nil && pdsys_set(PDDisplayModePrefs, [key UTF8String], [value UTF8String]) != 0)
-        [self setMessage:NSLocalizedString(@"The mode stays for this session. Keeping it after a restart needs an administrator.", @"")];
     [self setNeedsDisplay:YES];
+    if (m == nil || key == nil)
+        return;
+    // the service may ask for a password, the window stays usable meanwhile
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        int failed = pdsys_set(PDDisplayModePrefs, [key UTF8String], [value UTF8String]);
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (failed != 0)
+                [self setMessage:NSLocalizedString(@"The mode stays for this session. Keeping it after a restart needs an administrator.", @"")];
+            [self setNeedsDisplay:YES];
+        });
+    });
 }
 
 - (void)applyDrmMode:(NSDictionary *)mode current:(NSDictionary *)current
@@ -3133,6 +3158,31 @@ static double pointerSpeedHeld = 0;
         NSLog(@"Settings: draw %@ %.1f ms (banner %.1f cards %.1f glyphs %.1f text %.1f)", _pane, -[started timeIntervalSinceNow] * 1000,
               tBanner, tCard, tGlyph, tText);
     tBanner = tCard = tGlyph = tText = 0;
+}
+
+- (void)openPaneItem:(NSMenuItem *)sender
+{
+    [self showPane:[sender representedObject]];
+}
+
+// every pane a click away, whichever one is open
+- (NSMenu *)menuForEvent:(NSEvent *)event
+{
+    NSMenu *menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+
+    [[menu addItemWithTitle:NSLocalizedString(@"Back", @"") action:@selector(goBack:) keyEquivalent:@""] setTarget:self];
+    [[menu addItemWithTitle:NSLocalizedString(@"Show All", @"") action:@selector(goHome:) keyEquivalent:@""] setTarget:self];
+    for (NSArray *section in sections()) {
+        [menu addItem:[NSMenuItem separatorItem]];
+        for (NSArray *pane in section[1]) {
+            NSMenuItem *item = [menu addItemWithTitle:pane[1] action:@selector(openPaneItem:) keyEquivalent:@""];
+
+            [item setTarget:self];
+            [item setRepresentedObject:pane[0]];
+            [item setState:[_pane isEqualToString:pane[0]] ? NSOnState : NSOffState];
+        }
+    }
+    return menu;
 }
 
 - (void)mouseDown:(NSEvent *)event

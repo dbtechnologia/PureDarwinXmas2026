@@ -4,6 +4,7 @@
 // drawn and typed into by hand like the Wi-Fi join sheet, so the two look the same
 
 #import "AccountSheet.h"
+#include "pdaccounts_client.h"
 
 #define SHEET_W 460
 #define FIELD_X 170
@@ -59,7 +60,7 @@ static NSArray *wrapped(NSString *text, NSDictionary *a, CGFloat width)
     NSMutableDictionary *_images;
     NSColor *_accent;
     NSInteger _focus, _choice;
-    BOOL _checked, _busy, _destructive;
+    BOOL _checked, _busy, _closed, _destructive;
     NSRect _checkRect, _okRect, _cancelRect;
     AccountSubmit _submit;
     void (^_done)(void);
@@ -282,13 +283,26 @@ static NSArray *wrapped(NSString *text, NSDictionary *a, CGFloat width)
 
     CGFloat by = NSHeight(b) - 44;
     _okRect = [self button:_button right:NSWidth(b) - 22 y:by go:YES enabled:!_busy];
-    _cancelRect = [self button:NSLocalizedString(@"Cancel", @"") right:NSMinX(_okRect) - 8 y:by go:NO enabled:!_busy];
+    _cancelRect = [self button:NSLocalizedString(@"Cancel", @"") right:NSMinX(_okRect) - 8 y:by go:NO enabled:YES];
     if (_busy)
         [NSLocalizedString(@"Working…", @"") drawAtPoint:NSMakePoint(22, by + 5) withAttributes:uiText(@"Inter-Regular", 12, [self muted])];
 }
 
+// the red light, Cancel and Esc. What is on its way to the account service is taken back
+- (BOOL)windowShouldClose:(id)sender
+{
+    [self close];
+    return NO;
+}
+
 - (void)close
 {
+    if (_closed)
+        return;
+    _closed = YES;
+    if (_busy)
+        pdac_cancel();
+    [[self window] setDelegate:nil];
     [[self window] orderOut:nil];
     [[self window] autorelease];
 }
@@ -316,9 +330,12 @@ static NSArray *wrapped(NSString *text, NSDictionary *a, CGFloat width)
         dispatch_async(dispatch_get_main_queue(), ^{
             _busy = NO;
             if (error == nil) {
+                // also after a cancel that came too late, so the pane shows what did change
                 if (_done)
                     _done();
                 [self close];
+            } else if (_closed) {
+                [error release];
             } else {
                 _error = error;
                 // a refused password is typed again
@@ -344,12 +361,12 @@ static NSArray *wrapped(NSString *text, NSDictionary *a, CGFloat width)
 {
     NSPoint p = [self convertPoint:[e locationInWindow] fromView:nil];
 
-    if (_busy)
-        return;
     if (NSPointInRect(p, _cancelRect)) {
         [self close];
         return;
     }
+    if (_busy)
+        return;
     if (NSPointInRect(p, _okRect)) {
         [self go];
         return;
@@ -379,12 +396,14 @@ static NSArray *wrapped(NSString *text, NSDictionary *a, CGFloat width)
     unichar c = [k length] ? [k characterAtIndex:0] : 0;
     NSMutableString *f = _focus < (NSInteger)[_values count] ? _values[_focus] : nil;
 
+    if (c == 27) {
+        [self close];
+        return;
+    }
     if (_busy)
         return;
     if (c == '\r' || c == '\n' || c == 3)
         [self go];
-    else if (c == 27)
-        [self close];
     else if ((c == '\t' || c == 25) && [_values count] > 0)
         _focus = (_focus + (c == 25 ? [_values count] - 1 : 1)) % [_values count];
     else if (c == 0x7f || c == 8) {
@@ -468,7 +487,8 @@ static NSArray *wrapped(NSString *text, NSDictionary *a, CGFloat width)
     }
     h = [v layoutHeight];
     frame = NSMakeRect(NSMidX(screen) - SHEET_W / 2, NSMaxY(screen) - NSHeight(screen) * 0.18 - h, SHEET_W, h);
-    w = [[NSWindow alloc] initWithContentRect:frame styleMask:NSTitledWindowMask | NSFullSizeContentViewWindowMask
+    w = [[NSWindow alloc] initWithContentRect:frame styleMask:NSTitledWindowMask | NSClosableWindowMask |
+                                      NSMiniaturizableWindowMask | NSFullSizeContentViewWindowMask
                                       backing:NSBackingStoreBuffered defer:NO];
     [w setTitle:title];
     [w setTitlebarAppearsTransparent:YES];
@@ -481,6 +501,7 @@ static NSArray *wrapped(NSString *text, NSDictionary *a, CGFloat width)
     [w setFrame:frame display:NO];
     [w setContentView:v];
     [v setFrame:NSMakeRect(0, 0, SHEET_W, h)];
+    [w setDelegate:(id)v];
     [w makeFirstResponder:v];
     [v release];
     [NSApp activateIgnoringOtherApps:YES];

@@ -9,6 +9,10 @@
 // show it on, exits 1 with nothing written. The requesting app never sees the answer: it is not this
 // process's parent and holds no end of the pipe. pdauthd checks the password and the admin group.
 //
+// The red light is Cancel. The yellow one folds the dialog into a small bar below the menu bar and gives the
+// keyboard back, the request keeps waiting until the bar is clicked. PDAUTH_WAIT holds the seconds pdauthd still
+// refuses this requester after wrong passwords: an answer given sooner is sent once they are over.
+//
 // pdauthd also names the requesting user, from the uid in the request's audit token, and that user's look:
 // PDAUTH_USER (short name, filled into the name field), PDAUTH_REALNAME, PDAUTH_DARK, PDAUTH_ACCENT and
 // PDAUTH_BACKDROP (a descriptor with the user's desktop in small, as plain pixels) or without that PDAUTH_PICTURE
@@ -30,6 +34,10 @@
 #define BUTTON_WIDTH 124.
 #define BUTTON_HEIGHT 30.
 #define FACE_SIDE 64.
+#define LIGHT_SIDE 12.
+#define BAR_WIDTH 280.
+#define BAR_HEIGHT 40.
+#define MENU_BAR_HEIGHT 28.
 // room around the panel for its shadow, the window itself has none: the compositor would shade its square corners
 #define MARGIN 28.
 // pdauthd takes a name under 256 bytes and a password under 512, both with their NUL
@@ -37,7 +45,7 @@
 #define PASSWORD_MAX_BYTES 511
 
 enum { FieldName, FieldPassword };
-enum { HitNone, HitName, HitPassword, HitSubmit, HitOK, HitCancel };
+enum { HitNone, HitName, HitPassword, HitSubmit, HitOK, HitCancel, HitClose, HitMinimize, HitBar };
 
 // a borderless window never becomes key on its own, the dialog has to take the keyboard
 @interface AgentWindow : NSWindow
@@ -61,16 +69,19 @@ enum { HitNone, HitName, HitPassword, HitSubmit, HitOK, HitCancel };
     NSArray *_info;
     NSMutableString *_name, *_password;
     int _focus, _pressed;
-    BOOL _dark, _caret;
+    BOOL _dark, _caret, _minimized, _submitted;
     NSColor *_accent;
     NSImage *_wall;
     CGFloat _shake;
     NSDate *_shakeStart;
-    NSTimer *_shakeTimer, *_blink;
+    NSDate *_ready;
+    NSTimer *_shakeTimer, *_blink, *_readyTimer;
+    NSRect _open, _closeRect, _minimizeRect;
     NSRect _panel, _faceRect, _nameRect, _passwordRect, _submitRect, _okRect, _cancelRect;
     CGFloat _titleTop, _infoTop, _hintTop;
 }
-- (void)layoutFor:(NSScreen *)screen;
+- (void)layout;
+- (void)waitFor:(int)seconds;
 - (void)shake;
 @end
 
@@ -161,10 +172,12 @@ static BOOL utf8Fits(NSString *s, NSUInteger max)
 }
 
 // the stack from the top: face, title, the explanation, the hint, the two fields, the buttons
-- (void)layoutFor:(NSScreen *)screen
+- (void)layout
 {
     CGFloat y = 24, cx = PANEL_WIDTH / 2;
 
+    _closeRect = NSMakeRect(16, 16, LIGHT_SIDE, LIGHT_SIDE);
+    _minimizeRect = NSOffsetRect(_closeRect, LIGHT_SIDE + 8, 0);
     _faceRect = NSMakeRect(cx - FACE_SIDE / 2, y, FACE_SIDE, FACE_SIDE);
     y += FACE_SIDE + 14;
     _titleTop = y;
@@ -183,9 +196,6 @@ static BOOL utf8Fits(NSString *s, NSUInteger max)
     y += BUTTON_HEIGHT + 22;
     _panel = NSMakeRect(0, 0, PANEL_WIDTH, y);
     [self setFrame:NSInsetRect(_panel, -MARGIN, -MARGIN)];
-    [_wall release];
-    _wall = nil;
-    (void)screen;
 }
 
 // the Dock's small copy of the desktop, nil when there is none or it is short
@@ -272,6 +282,48 @@ static NSImage *backdrop(void)
     [title drawAtPoint:NSMakePoint(floor(NSMidX(r) - ts.width / 2), floor(NSMidY(r) - ts.height / 2)) withAttributes:attrs];
 }
 
+// a light of a window's title bar, with its glyph always there since nothing else says what it does
+- (void)drawLight:(NSRect)r color:(NSColor *)color pressed:(BOOL)pressed cross:(BOOL)cross
+{
+    NSBezierPath *glyph = [NSBezierPath bezierPath];
+    NSRect g = NSInsetRect(r, 3.6, 3.6);
+
+    [color setFill];
+    [[NSBezierPath bezierPathWithOvalInRect:r] fill];
+    if (pressed) {
+        [LWRGBA(0, 0, 0, .2) setFill];
+        [[NSBezierPath bezierPathWithOvalInRect:r] fill];
+    }
+    if (cross) {
+        [glyph moveToPoint:NSMakePoint(NSMinX(g), NSMinY(g))];
+        [glyph lineToPoint:NSMakePoint(NSMaxX(g), NSMaxY(g))];
+        [glyph moveToPoint:NSMakePoint(NSMinX(g), NSMaxY(g))];
+        [glyph lineToPoint:NSMakePoint(NSMaxX(g), NSMinY(g))];
+    } else {
+        [glyph moveToPoint:NSMakePoint(NSMinX(g), NSMidY(g))];
+        [glyph lineToPoint:NSMakePoint(NSMaxX(g), NSMidY(g))];
+    }
+    [glyph setLineWidth:1.2];
+    [LWRGBA(0, 0, 0, .55) setStroke];
+    [glyph stroke];
+}
+
+// the dialog while it is minimized: a light to cancel and what a click brings back
+- (void)drawBar
+{
+    NSBezierPath *bar = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(_panel, .5, .5) xRadius:12 yRadius:12];
+    NSDictionary *attrs = @{ NSFontAttributeName: LWFont(@"Inter-Medium", 12.5), NSForegroundColorAttributeName: LWWhite(1) };
+    NSString *text = NSLocalizedString(@"Password needed. Click to open.", @"");
+    NSSize ts = [text sizeWithAttributes:attrs];
+
+    [(_pressed == HitBar ? LWRGBA(0x70, 0x4c, 0x42, 1) : LWRGBA(0x60, 0x40, 0x38, 1)) setFill];
+    [bar fill];
+    [LWWhite(.3) setStroke];
+    [bar stroke];
+    [self drawLight:_closeRect color:LWRGBA(0xff, 0x5f, 0x57, 1) pressed:_pressed == HitClose cross:YES];
+    [text drawAtPoint:NSMakePoint(NSMaxX(_closeRect) + 12, floor(NSMidY(_panel) - ts.height / 2)) withAttributes:attrs];
+}
+
 // the arrow in the password field, as on the login screen, once there is something to send
 - (void)drawSubmit
 {
@@ -322,6 +374,10 @@ static NSImage *backdrop(void)
     NSAffineTransform *shift = [NSAffineTransform transform];
     [shift translateXBy:MARGIN yBy:MARGIN];
     [shift concat];
+    if (_minimized) {
+        [self drawBar];
+        return;
+    }
 
     // the shadow loginwindow puts under the face, here under the whole panel
     NSShadow *shadow = [[[NSShadow alloc] init] autorelease];
@@ -342,6 +398,8 @@ static NSImage *backdrop(void)
     [panel setLineWidth:1];
     [panel stroke];
 
+    [self drawLight:_closeRect color:LWRGBA(0xff, 0x5f, 0x57, 1) pressed:_pressed == HitClose cross:YES];
+    [self drawLight:_minimizeRect color:LWRGBA(0xfe, 0xbc, 0x2e, 1) pressed:_pressed == HitMinimize cross:NO];
     LWDrawFace(NSOffsetRect(_faceRect, dx, 0), nil, [self faceName], 1);
 
     NSDictionary *ta = titleAttrs();
@@ -423,7 +481,81 @@ static NSImage *backdrop(void)
 {
     [_blink invalidate];
     _blink = nil;
+    [_readyTimer invalidate];
+    _readyTimer = nil;
     [NSApp stopModalWithCode:code];
+}
+
+// a borderless window has no Dock tile to go to, and this process no place in the Dock. The level decides who has the
+// keyboard: the compositor gives it to this window alone at the screen saver's, and to others below a menu's
+- (void)setMinimized:(BOOL)minimized
+{
+    NSWindow *window = [self window];
+    NSScreen *screen = [window screen] ?: [NSScreen mainScreen];
+    NSRect area = screen ? [screen frame] : NSMakeRect(0, 0, 1024, 768), frame;
+
+    if (minimized == _minimized)
+        return;
+    _minimized = minimized;
+    [_blink invalidate];
+    _blink = nil;
+    [window orderOut:nil];
+    if (minimized) {
+        _open = [window frame];
+        _panel = NSMakeRect(0, 0, BAR_WIDTH, BAR_HEIGHT);
+        _closeRect = NSMakeRect(14, (BAR_HEIGHT - LIGHT_SIDE) / 2, LIGHT_SIDE, LIGHT_SIDE);
+        frame = NSInsetRect(_panel, -MARGIN, -MARGIN);
+        frame.origin.x = NSMaxX(area) - 12 - BAR_WIDTH - MARGIN;
+        frame.origin.y = NSMaxY(area) - MENU_BAR_HEIGHT - 12 - BAR_HEIGHT - MARGIN;
+    } else {
+        [self layout];
+        frame = _open;
+    }
+    [window setLevel:minimized ? NSStatusWindowLevel : NSScreenSaverWindowLevel];
+    [window setFrame:frame display:NO];
+    [self setFrame:NSMakeRect(0, 0, NSWidth(frame), NSHeight(frame))];
+    if (minimized) {
+        [window orderFront:nil];
+    } else {
+        [window makeKeyAndOrderFront:nil];
+        [window makeFirstResponder:self];
+        [self restartBlink];
+    }
+    [self setNeedsDisplay:YES];
+}
+
+- (void)readyStep:(NSTimer *)timer
+{
+    int left = (int)ceil([_ready timeIntervalSinceNow]);
+
+    if (left <= 0) {
+        [_readyTimer invalidate];
+        _readyTimer = nil;
+        [_ready release];
+        _ready = nil;
+        if (_submitted) {
+            [self finish:NSAlertFirstButtonReturn];
+            return;
+        }
+    }
+    // a second or two passes while the password is typed, only a longer wait needs a word
+    if (left > 3 || (left <= 0 && _hint != nil)) {
+        [_hint release];
+        _hint = left > 90 ? [[NSString alloc] initWithFormat:NSLocalizedString(@"Too many wrong passwords. Try again in %d minutes.", @""), (left + 59) / 60]
+            : left > 0 ? [[NSString alloc] initWithFormat:NSLocalizedString(@"Too many wrong passwords. Try again in %d seconds.", @""), left]
+            : [NSLocalizedString(@"You can try again now.", @"") retain];
+    }
+    [self setNeedsDisplay:YES];
+}
+
+- (void)waitFor:(int)seconds
+{
+    if (seconds <= 0)
+        return;
+    _ready = [[NSDate alloc] initWithTimeIntervalSinceNow:seconds];
+    _readyTimer = modalTimer(.25, self, @selector(readyStep:), YES);
+    if (seconds > 3 && _hint == nil)
+        _hint = [@"" retain];
 }
 
 // OK needs a name and a password: the first empty one gets the keyboard instead
@@ -437,7 +569,9 @@ static NSImage *backdrop(void)
         [self focus:FieldPassword];
         return;
     }
-    [self finish:NSAlertFirstButtonReturn];
+    _submitted = YES;
+    if (_ready == nil)
+        [self finish:NSAlertFirstButtonReturn];
 }
 
 - (NSPoint)panelPoint:(NSEvent *)event
@@ -449,6 +583,12 @@ static NSImage *backdrop(void)
 
 - (int)hitAt:(NSPoint)p
 {
+    if (NSPointInRect(p, NSInsetRect(_closeRect, -4, -4)))
+        return HitClose;
+    if (_minimized)
+        return NSPointInRect(p, _panel) ? HitBar : HitNone;
+    if (NSPointInRect(p, NSInsetRect(_minimizeRect, -4, -4)))
+        return HitMinimize;
     if ([_password length] && NSPointInRect(p, NSInsetRect(_submitRect, -4, -4)))
         return HitSubmit;
     if (NSPointInRect(p, _nameRect))
@@ -471,7 +611,7 @@ static NSImage *backdrop(void)
         [self focus:FieldName];
     else if (hit == HitPassword)
         [self focus:FieldPassword];
-    else if (hit == HitSubmit || hit == HitOK || hit == HitCancel)
+    else if (hit != HitNone)
         _pressed = hit;
     [self setNeedsDisplay:YES];
 }
@@ -491,8 +631,10 @@ static NSImage *backdrop(void)
     [self setNeedsDisplay:YES];
     if (pressed == HitNone || hit != pressed)
         return;
-    if (pressed == HitCancel)
+    if (pressed == HitCancel || pressed == HitClose)
         [self finish:NSAlertSecondButtonReturn];
+    else if (pressed == HitMinimize || pressed == HitBar)
+        [self setMinimized:pressed == HitMinimize];
     else
         [self submit];
 }
@@ -505,14 +647,18 @@ static NSImage *backdrop(void)
     NSMutableString *text = _focus == FieldName ? _name : _password;
 
     if ((mods & NSCommandKeyMask) != 0) {
-        if (c == '.')
+        if (c == '.' || c == 'w')
             [self finish:NSAlertSecondButtonReturn];
+        else if (c == 'm')
+            [self setMinimized:YES];
         return;
     }
     if (c == 27) {
         [self finish:NSAlertSecondButtonReturn];
         return;
     }
+    // what was sent waits for pdauthd as it is, a change takes it back
+    _submitted = NO;
     if (c == '\r' || c == 3) {
         [self submit];
         return;
@@ -603,7 +749,7 @@ main(int argc, char *argv[])
             wrapInto(info, [NSString stringWithUTF8String:argv[i]] ?: @"?", infoAttrs(YES), width, YES);
         view->_info = [info retain];
         if (attempt > 0)
-            view->_hint = [@"The name or password was not right." retain];
+            view->_hint = [NSLocalizedString(@"The name or password was not right.", @"") retain];
 
         // the requester's own name, so most people only type their password; it stays editable, an administrator
         // may be someone else
@@ -617,7 +763,8 @@ main(int argc, char *argv[])
         view->_pressed = HitNone;
 
         NSScreen *screen = [NSScreen mainScreen] ?: [[NSScreen screens] firstObject];
-        [view layoutFor:screen];
+        [view waitFor:getenv("PDAUTH_WAIT") ? atoi(getenv("PDAUTH_WAIT")) : 0];
+        [view layout];
         [view loadPicture:fromPdauthd("PDAUTH_PICTURE")];
 
         NSRect frame = [view frame], area = screen ? [screen frame] : NSMakeRect(0, 0, 1024, 768);

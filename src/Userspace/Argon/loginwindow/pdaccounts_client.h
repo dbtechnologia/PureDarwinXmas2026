@@ -43,4 +43,7 @@ int pdac_request(const pdac_item *items, int count, pdac_message *reply);
 // sends a request, 0 on success, otherwise -1 with the daemon's reason in message
 int pdac_call(const pdac_item *items, int count, char *message, size_t len);
 
+// takes back the pdac_call another thread waits in, the daemon drops it unless it has already begun the change
+void pdac_cancel(void);
+
 #endif

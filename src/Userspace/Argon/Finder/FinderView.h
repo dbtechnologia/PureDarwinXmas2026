@@ -16,9 +16,6 @@
 - (void)finderView:(FinderView *)view openFolder:(NSString *)path;
 @end
 
-// the View menu's choice to list names that start with a dot
-BOOL FinderShowsHidden(void);
-
 @interface FinderView : NSView {
     NSString *_path;
     NSArray *_entries;
@@ -57,6 +54,13 @@ BOOL FinderShowsHidden(void);
 - (IBAction)moveItemsHere:(id)sender;
 - (IBAction)getInfo:(id)sender;
 - (IBAction)eject:(id)sender;
+- (IBAction)copyPath:(id)sender;
+- (IBAction)openInNewWindow:(id)sender;
+// the View menu, each item carries its choice as the represented object
+- (IBAction)changeView:(id)sender;
+- (IBAction)changeIconSize:(id)sender;
+- (IBAction)sortBy:(id)sender;
+- (IBAction)toggleOption:(id)sender;
 - (void)reload;
 - (void)reloadSelecting:(NSArray *)paths;
 @end
@@ -81,13 +85,18 @@ BOOL FinderShowsHidden(void);
 }
 - (instancetype)initWithFrame:(NSRect)frame delegate:(id<FinderViewDelegate>)delegate;
 - (IBAction)cleanUp:(id)sender;
-- (IBAction)sortBy:(id)sender;
 - (IBAction)changeDesktopBackground:(id)sender;
 @end
 
 // Finder's own preferences, read fresh so Settings and the Finder settings window agree
 id FinderPref(NSString *key);
 void FinderSetPref(NSString *key, id value);
+// a switch among them, with its default while it was never set
+BOOL FinderOption(NSString *key);
+// every window and the desktop read their folder and the preferences again
+void FinderReloadAll(void);
+// the Sort By and Icon Size submenus, for target or for whoever has the keyboard
+void FinderAddViewMenus(NSMenu *menu, id target, BOOL desktop);
 
 // the Trash every Finder window shares, made on first use
 NSString *FinderTrashPath(void);
@@ -95,3 +104,4 @@ NSString *FinderTrashPath(void);
 void FinderShowError(NSWindow *window, NSString *message, NSError *error);
 // runs an alert as a sheet on window, done gets the button
 void FinderRunSheet(NSAlert *alert, NSWindow *window, void (^done)(NSInteger code));
+NSTextField *FinderLabel(NSString *text, NSFont *font, NSRect frame);

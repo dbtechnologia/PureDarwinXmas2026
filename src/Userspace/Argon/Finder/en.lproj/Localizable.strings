@@ -183,4 +183,115 @@
 "Show Hidden Files" = "Show Hidden Files";
 
 /* No comment provided by engineer. */
-"Hide Hidden Files" = "Hide Hidden Files";
+"%.1f MB" = "%.1f MB";
+
+/* No comment provided by engineer. */
+"%.2f GB" = "%.2f GB";
+
+/* No comment provided by engineer. */
+"%llu KB" = "%llu KB";
+
+/* No comment provided by engineer. */
+"%@ of %@" = "%@ of %@";
+
+/* No comment provided by engineer. */
+"%@, %@ available" = "%@, %@ available";
+
+/* No comment provided by engineer. */
+"%lu of %lu selected" = "%lu of %lu selected";
+
+/* No comment provided by engineer. */
+"Ask before emptying the Trash" = "Ask before emptying the Trash";
+
+/* No comment provided by engineer. */
+"Cancelling…" = "Cancelling…";
+
+/* No comment provided by engineer. */
+"Copy Path" = "Copy Path";
+
+/* No comment provided by engineer. */
+"Copying %lu items to “%@”" = "Copying %lu items to “%@”";
+
+/* No comment provided by engineer. */
+"Copying “%@” to “%@”" = "Copying “%@” to “%@”";
+
+/* No comment provided by engineer. */
+"Deleting %lu items" = "Deleting %lu items";
+
+/* No comment provided by engineer. */
+"Deleting “%@”" = "Deleting “%@”";
+
+/* No comment provided by engineer. */
+"Extra Large" = "Extra Large";
+
+/* No comment provided by engineer. */
+"Files and folders" = "Files and folders";
+
+/* No comment provided by engineer. */
+"Finder Settings…" = "Finder Settings…";
+
+/* No comment provided by engineer. */
+"Icon Size" = "Icon Size";
+
+/* No comment provided by engineer. */
+"Icon size in windows:" = "Icon size in windows:";
+
+/* No comment provided by engineer. */
+"Icon size on the desktop:" = "Icon size on the desktop:";
+
+/* No comment provided by engineer. */
+"In windows:" = "In windows:";
+
+/* No comment provided by engineer. */
+"Keep folders on top" = "Keep folders on top";
+
+/* No comment provided by engineer. */
+"Large" = "Large";
+
+/* No comment provided by engineer. */
+"Medium" = "Medium";
+
+/* No comment provided by engineer. */
+"Small" = "Small";
+
+/* No comment provided by engineer. */
+"Move" = "Move";
+
+/* No comment provided by engineer. */
+"Moving %lu items to “%@”" = "Moving %lu items to “%@”";
+
+/* No comment provided by engineer. */
+"Moving “%@” to “%@”" = "Moving “%@” to “%@”";
+
+/* No comment provided by engineer. */
+"New windows show:" = "New windows show:";
+
+/* No comment provided by engineer. */
+"Open in New Window" = "Open in New Window";
+
+/* No comment provided by engineer. */
+"Preparing…" = "Preparing…";
+
+/* No comment provided by engineer. */
+"Show Items on Desktop" = "Show Items on Desktop";
+
+/* No comment provided by engineer. */
+"Show Path Bar" = "Show Path Bar";
+
+/* No comment provided by engineer. */
+"Show Status Bar" = "Show Status Bar";
+
+/* No comment provided by engineer. */
+"Show filename extensions" = "Show filename extensions";
+
+/* No comment provided by engineer. */
+"Show hidden files" = "Show hidden files";
+
+/* No comment provided by engineer. */
+"Show path bar" = "Show path bar";
+
+/* No comment provided by engineer. */
+"Show status bar" = "Show status bar";
+
+/* No comment provided by engineer. */
+"Trash:" = "Trash:";

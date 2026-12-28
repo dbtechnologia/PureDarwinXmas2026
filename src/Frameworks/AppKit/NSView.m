@@ -3227,8 +3227,14 @@ static void displayIntoContext(NSView *self,NSRect rect,NSGraphicsContext *conte
    _menu=menu;
 }
 
+// a view without a menu leaves the click to the ones around it, as on macOS
 -(void)rightMouseDown:(NSEvent *)event {
-   [NSMenu popUpContextMenu:[self menuForEvent:event] withEvent:event forView:self];
+   NSMenu *menu=[self menuForEvent:event];
+
+   if(menu!=nil)
+    [NSMenu popUpContextMenu:menu withEvent:event forView:self];
+   else
+    [super rightMouseDown:event];
 }
 
 

@@ -365,6 +365,17 @@ static NSMenu *addMenu(NSMenu *mainMenu, NSString *title)
         [_view setDisplayValue:text];
 }
 
+- (NSMenu *)contextMenu
+{
+    NSMenu *menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+
+    [addItem(menu, NSLocalizedString(@"Copy", @""), @selector(copy:), @"") setTarget:self];
+    [addItem(menu, NSLocalizedString(@"Paste", @""), @selector(paste:), @"") setTarget:self];
+    [menu addItem:[NSMenuItem separatorItem]];
+    [addItem(menu, NSLocalizedString(@"All Clear", @""), @selector(allClear:), @"") setTarget:self];
+    return menu;
+}
+
 - (void)allClear:(id)sender
 {
     [_view press:@"AC"];
@@ -389,6 +400,7 @@ static NSMenu *addMenu(NSMenu *mainMenu, NSString *title)
     [_window setDelegate:self];
     _view = [[CalculatorView alloc] initWithFrame:NSMakeRect(0, 0, CALC_W, h)];
     [_window setContentView:_view];
+    [_view setMenu:[self contextMenu]];
     [_window makeFirstResponder:_view];
     [_window makeKeyAndOrderFront:nil];
 }

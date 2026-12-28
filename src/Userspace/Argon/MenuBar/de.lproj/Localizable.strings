@@ -166,3 +166,18 @@
 /* battery menu */
 "Battery Settings..." = "Batterie-Einstellungen ...";
 "Wireless" = "WLAN";
+
+/* No comment provided by engineer. */
+"24-Hour Clock" = "24-Stunden-Uhr";
+
+/* No comment provided by engineer. */
+"Show Date" = "Datum anzeigen";
+
+/* No comment provided by engineer. */
+"Date & Time Settings…" = "Einstellungen für Datum & Uhrzeit …";
+
+/* No comment provided by engineer. */
+"Network Settings…" = "Netzwerkeinstellungen …";
+
+/* No comment provided by engineer. */
+"Sound Settings…" = "Toneinstellungen …";

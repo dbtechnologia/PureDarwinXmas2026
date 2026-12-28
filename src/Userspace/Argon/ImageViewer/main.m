@@ -339,6 +339,27 @@ static BOOL isImage(NSString *name)
     [self setNeedsDisplay:YES];
 }
 
+- (NSMenu *)menuForEvent:(NSEvent *)event
+{
+    NSMenu *menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+
+    if ([self convertPoint:[event locationInWindow] fromView:nil].y < PD_TOOLBAR_H)
+        return nil;
+    PDAddItem(menu, NSLocalizedString(@"Zoom to Fit", @""), @selector(zoomToFit:), @"", 0);
+    PDAddItem(menu, NSLocalizedString(@"Actual Size", @""), @selector(actualSize:), @"", 0);
+    [menu addItem:[NSMenuItem separatorItem]];
+    PDAddItem(menu, NSLocalizedString(@"Rotate Left", @""), @selector(rotateLeft:), @"", 0);
+    PDAddItem(menu, NSLocalizedString(@"Rotate Right", @""), @selector(rotateRight:), @"", 0);
+    [menu addItem:[NSMenuItem separatorItem]];
+    PDAddItem(menu, NSLocalizedString(@"Previous Image", @""), @selector(previousImage:), @"", 0);
+    PDAddItem(menu, NSLocalizedString(@"Next Image", @""), @selector(nextImage:), @"", 0);
+    [menu addItem:[NSMenuItem separatorItem]];
+    PDAddItem(menu, NSLocalizedString(@"Set as Wallpaper", @""), @selector(setAsWallpaper:), @"", 0);
+    PDAddItem(menu, NSLocalizedString(@"Show in Files", @""), @selector(showInFiles:), @"", 0);
+    PDOwnItems(menu, self);
+    return menu;
+}
+
 - (IBAction)actualSize:(id)sender
 {
     _zoom = 1;
@@ -369,7 +390,7 @@ static BOOL isImage(NSString *name)
 
 - (IBAction)showInFiles:(id)sender
 {
-    [[NSWorkspace sharedWorkspace] launchApplication:@"/System/Library/CoreServices/Finder.app"];
+    [[NSWorkspace sharedWorkspace] selectFile:[self current] inFileViewerRootedAtPath:@""];
 }
 
 - (BOOL)validateMenuItem:(NSMenuItem *)item

@@ -7,10 +7,10 @@
  */
 
 #import "FinderView.h"
+#import "FinderJobs.h"
 #import <AppKit/NSInterfaceTheme.h>
 #import "PDDesktopPicture.h"
 #include <errno.h>
-#include "pdai.h"
 #include <limits.h>
 #include <pwd.h>
 #include <sys/mount.h>
@@ -19,15 +19,20 @@
 // sizes from the demo's finder window
 #define SIDE_W 180
 #define TB_H 52
-#define STATUS_H 24
+#define FOOT_H 24
 #define GRID_PAD 14
-#define CELL_MIN 92
 #define COL_GAP 4
 #define ROW_GAP 10
-#define ICON 64
 #define LABEL_H 18
-#define ITEM_H (4 + ICON + 4 + LABEL_H + 4)
 #define ROW_H 22
+// the icons' size is a choice, the cells follow it
+#define ICON (options.icon)
+#define CELL_MIN (ICON + 28)
+#define ITEM_H (4 + ICON + 4 + LABEL_H + 4)
+// the list's columns from the right, the name gets the rest
+#define KIND_W 110
+#define SIZE_W 84
+#define DATE_W 150
 #define LINE_SCROLL 24
 // the sidebar starts below the traffic lights, which sit over it
 #define SIDE_TOP 56
@@ -44,6 +49,8 @@ enum { KindFolder, KindApp, KindFile };
     int kind;
     BOOL volume;
     BOOL alias;
+    off_t size;
+    time_t modified, created;
 }
 @end
 
@@ -58,6 +65,96 @@ enum { KindFolder, KindApp, KindFile };
 }
 
 @end
+
+static CFStringRef const FinderDomain = CFSTR("org.puredarwin.Finder");
+
+id FinderPref(NSString *key)
+{
+    CFPreferencesAppSynchronize(FinderDomain);
+    return [(id)CFPreferencesCopyAppValue((CFStringRef)key, FinderDomain) autorelease];
+}
+
+void FinderSetPref(NSString *key, id value)
+{
+    CFPreferencesSetAppValue((CFStringRef)key, (CFPropertyListRef)value, FinderDomain);
+    CFPreferencesAppSynchronize(FinderDomain);
+}
+
+// macOS's defaults: external disks and removable media on the desktop, the startup disk and servers not
+BOOL FinderOption(NSString *key)
+{
+    NSSet *on = [NSSet setWithObjects:@"ShowExternalHardDrivesOnDesktop", @"ShowRemovableMediaOnDesktop", @"ShowDesktopItems",
+                                      @"ShowStatusBar", @"ShowExtensions", @"WarnOnEmptyTrash", nil];
+    id v = FinderPref(key);
+
+    return [v respondsToSelector:@selector(boolValue)] ? [v boolValue] : [on containsObject:key];
+}
+
+// what every view draws with, read again with each folder and not with each frame
+static struct {
+    BOOL list, reversed, foldersFirst, extensions, hidden, status, path;
+    CGFloat icon, desktopIcon;
+    NSString *sort;
+} options = { .icon = 64, .desktopIcon = 64, .sort = @"Name" };
+
+static CGFloat iconSize(NSString *key)
+{
+    id v = FinderPref(key);
+    CGFloat size = [v respondsToSelector:@selector(doubleValue)] ? [v doubleValue] : 64;
+
+    // the artwork has 128 points at most
+    return MIN(MAX(size, 32), 128);
+}
+
+static void loadOptions(void)
+{
+    NSString *sort = FinderPref(@"SortBy");
+
+    [options.sort release];
+    options.sort = [([sort isKindOfClass:[NSString class]] ? sort : @"Name") copy];
+    options.reversed = FinderOption(@"SortReversed");
+    options.list = FinderOption(@"ListView");
+    options.foldersFirst = FinderOption(@"FoldersFirst");
+    options.extensions = FinderOption(@"ShowExtensions");
+    options.hidden = FinderOption(@"ShowHiddenFiles");
+    options.status = FinderOption(@"ShowStatusBar");
+    options.path = FinderOption(@"ShowPathBar");
+    options.icon = iconSize(@"IconSize");
+    options.desktopIcon = iconSize(@"DesktopIconSize");
+}
+
+// disks first, then by the order asked for and the name last. Newest and largest first
+static NSComparisonResult compareEntries(FinderEntry *a, FinderEntry *b, NSString *sort)
+{
+    if (a->volume != b->volume)
+        return a->volume ? NSOrderedAscending : NSOrderedDescending;
+    if ([sort isEqualToString:@"Kind"] && !a->volume) {
+        NSComparisonResult r = [[a->full pathExtension] caseInsensitiveCompare:[b->full pathExtension]];
+
+        if (a->kind != b->kind)
+            return a->kind < b->kind ? NSOrderedAscending : NSOrderedDescending;
+        if (r != NSOrderedSame)
+            return r;
+    }
+    if ([sort isEqualToString:@"DateModified"] && a->modified != b->modified)
+        return a->modified > b->modified ? NSOrderedAscending : NSOrderedDescending;
+    if ([sort isEqualToString:@"DateCreated"] && a->created != b->created)
+        return a->created > b->created ? NSOrderedAscending : NSOrderedDescending;
+    if ([sort isEqualToString:@"Size"] && a->size != b->size)
+        return a->size > b->size ? NSOrderedAscending : NSOrderedDescending;
+    return [a->name localizedStandardCompare:b->name];
+}
+
+static NSString *kindName(FinderEntry *e)
+{
+    NSString *ext = [e->full pathExtension];
+
+    if (e->kind == KindApp)
+        return NSLocalizedString(@"Application", @"");
+    if (e->kind == KindFolder)
+        return NSLocalizedString(@"Folder", @"");
+    return [ext length] ? [ext uppercaseString] : NSLocalizedString(@"Document", @"");
+}
 
 static NSColor *fixed(int r, int g, int b)
 {
@@ -235,6 +332,7 @@ void FinderShowError(NSWindow *window, NSString *message, NSError *error)
 @interface FinderDialog : NSObject {
 @public
     NSPanel *panel;
+    NSInteger cancel;
     void (^done)(NSInteger);
 }
 @end
@@ -243,16 +341,29 @@ static NSMutableSet *openDialogs;
 
 @implementation FinderDialog
 
-- (void)pressed:(NSButton *)sender
+- (void)answer:(NSInteger)button
 {
     void (^handler)(NSInteger) = [done retain];
 
     [[self retain] autorelease];
+    [panel setDelegate:nil];
     [panel orderOut:nil];
     [openDialogs removeObject:self];
     if (handler != nil)
-        handler(NSAlertFirstButtonReturn + [sender tag]);
+        handler(NSAlertFirstButtonReturn + button);
     [handler release];
+}
+
+- (void)pressed:(NSButton *)sender
+{
+    [self answer:[sender tag]];
+}
+
+// the red light answers as Cancel does, or as the only button
+- (BOOL)windowShouldClose:(id)sender
+{
+    [self answer:cancel];
+    return NO;
 }
 
 - (void)dealloc
@@ -264,7 +375,7 @@ static NSMutableSet *openDialogs;
 
 @end
 
-static NSTextField *label(NSString *text, NSFont *f, NSRect frame)
+NSTextField *FinderLabel(NSString *text, NSFont *f, NSRect frame)
 {
     NSTextField *field = [[[NSTextField alloc] initWithFrame:frame] autorelease];
 
@@ -318,19 +429,21 @@ void FinderRunSheet(NSAlert *alert, NSWindow *window, void (^done)(NSInteger))
         NSRect screen = [[NSScreen mainScreen] visibleFrame];
         frame.origin = NSMakePoint(floor(NSMidX(screen) - W / 2), floor(NSMidY(screen)));
     }
-    dialog->panel = [[NSPanel alloc] initWithContentRect:frame styleMask:NSTitledWindowMask
+    dialog->panel = [[NSPanel alloc] initWithContentRect:frame
+                                               styleMask:NSTitledWindowMask | NSClosableWindowMask | NSMiniaturizableWindowMask
                                                  backing:NSBackingStoreBuffered defer:NO];
-    [dialog->panel setTitle:@""];
+    [dialog->panel setTitle:NSLocalizedString(@"Finder", @"")];
+    [dialog->panel setDelegate:(id)dialog];
     [dialog->panel setLevel:NSFloatingWindowLevel];
     [dialog->panel setReleasedWhenClosed:NO];
     dialog->done = [done copy];
     content = [dialog->panel contentView];
 
     y -= titleH;
-    [content addSubview:label(message, title, NSMakeRect(pad, y, textW, titleH))];
+    [content addSubview:FinderLabel(message, title, NSMakeRect(pad, y, textW, titleH))];
     if (infoH) {
         y -= gap + infoH;
-        [content addSubview:label(info, body, NSMakeRect(pad, y, textW, infoH))];
+        [content addSubview:FinderLabel(info, body, NSMakeRect(pad, y, textW, infoH))];
     }
     if (accessory) {
         y -= gap + NSHeight([accessory frame]);
@@ -356,8 +469,10 @@ void FinderRunSheet(NSAlert *alert, NSWindow *window, void (^done)(NSInteger))
         [b setAction:@selector(pressed:)];
         if (i == 0)
             [b setKeyEquivalent:@"\r"];
-        else if ([t isEqualToString:NSLocalizedString(@"Cancel", @"")])
+        else if ([t isEqualToString:NSLocalizedString(@"Cancel", @"")]) {
             [b setKeyEquivalent:@"\e"];
+            dialog->cancel = (NSInteger)i;
+        }
         [content addSubview:b];
         x -= bw + gap;
     }
@@ -440,171 +555,6 @@ static BOOL sameVolume(NSString *a, NSString *b)
     struct stat sa, sb;
 
     return stat([a fileSystemRepresentation], &sa) == 0 && stat([b fileSystemRepresentation], &sb) == 0 && sa.st_dev == sb.st_dev;
-}
-
-static unsigned long long sizeOfPath(NSString *path);
-
-// ---- /Applications belongs to root. What a user cannot do there, an administrator can allow: Finder asks
-// (Authorization, the dialog pdauthd shows, no password in this process) and the root install helper does the
-// copy or the removal, inside /Applications only. One session per job, so one dialog per job. ----
-
-typedef struct {
-    pdai_session *session;
-    int cancelled;
-} InstallJob;
-
-static BOOL needsHelper(NSString *folder)
-{
-    return pdai_needs_helper([folder fileSystemRepresentation]) != 0;
-}
-
-static NSError *posixError(int err)
-{
-    return [NSError errorWithDomain:NSPOSIXErrorDomain code:err userInfo:nil];
-}
-
-static int jobOpen(InstallJob *job)
-{
-    int err;
-
-    if (job->session != NULL)
-        return 0;
-    if (job->cancelled)
-        return ECANCELED;
-    err = pdai_open(&job->session);
-    if (err == ECANCELED)
-        job->cancelled = 1;
-    return err;
-}
-
-static BOOL helperCopy(InstallJob *job, NSString *src, NSString *dest, NSError **error)
-{
-    int err = jobOpen(job);
-
-    if (err == 0)
-        err = pdai_copy(job->session, [src fileSystemRepresentation], [dest fileSystemRepresentation]);
-    // a grant is good for a few minutes: when it ran out, ask again once
-    if (err == EAUTH && job->session != NULL) {
-        pdai_close(job->session);
-        job->session = NULL;
-        if ((err = jobOpen(job)) == 0)
-            err = pdai_copy(job->session, [src fileSystemRepresentation], [dest fileSystemRepresentation]);
-    }
-    if (err != 0 && error != NULL)
-        *error = posixError(err);
-    return err == 0;
-}
-
-static BOOL helperRemove(InstallJob *job, NSString *path, NSError **error)
-{
-    int err = jobOpen(job);
-
-    if (err == 0)
-        err = pdai_remove(job->session, [path fileSystemRepresentation]);
-    if (err == EAUTH && job->session != NULL) {
-        pdai_close(job->session);
-        job->session = NULL;
-        if ((err = jobOpen(job)) == 0)
-            err = pdai_remove(job->session, [path fileSystemRepresentation]);
-    }
-    if (err != 0 && error != NULL)
-        *error = posixError(err);
-    return err == 0;
-}
-
-static void jobClose(InstallJob *job)
-{
-    if (job->session != NULL)
-        pdai_close(job->session);
-    job->session = NULL;
-}
-
-// a small window with a bar while files copy in the background
-@interface FinderProgress : NSObject {
-@public
-    NSPanel *panel;
-    NSProgressIndicator *bar;
-    NSTextField *detail;
-    NSTimer *timer;
-    NSArray *dests;
-    unsigned long long total;
-}
-@end
-
-static NSMutableSet *openProgress;
-
-@implementation FinderProgress
-
-static NSString *byteString(unsigned long long n)
-{
-    if (n < 1000 * 1000)
-        return [NSString stringWithFormat:NSLocalizedString(@"%llu KB", @""), (n + 999) / 1000];
-    if (n < 1000ULL * 1000 * 1000)
-        return [NSString stringWithFormat:NSLocalizedString(@"%.1f MB", @""), n / 1e6];
-    return [NSString stringWithFormat:NSLocalizedString(@"%.2f GB", @""), n / 1e9];
-}
-
-- (void)tick:(NSTimer *)t
-{
-    unsigned long long done = 0;
-
-    if (total == 0)
-        return;
-    for (NSString *d in dests)
-        done += sizeOfPath(d);
-    done = MIN(done, total);
-    [bar setIndeterminate:NO];
-    [bar setDoubleValue:100.0 * done / total];
-    [detail setStringValue:[NSString stringWithFormat:NSLocalizedString(@"%@ of %@", @""), byteString(done), byteString(total)]];
-}
-
-- (void)finish
-{
-    [timer invalidate];
-    timer = nil;
-    [panel orderOut:nil];
-    [openProgress removeObject:self];
-}
-
-- (void)dealloc
-{
-    [panel release];
-    [dests release];
-    [super dealloc];
-}
-
-@end
-
-static FinderProgress *showProgress(NSWindow *window, NSString *message, NSArray *dests)
-{
-    const CGFloat W = 380, H = 96;
-    FinderProgress *p = [[[FinderProgress alloc] init] autorelease];
-    NSRect frame = NSMakeRect(0, 0, W, H);
-    NSView *content;
-
-    if (openProgress == nil)
-        openProgress = [[NSMutableSet alloc] init];
-    if (window != nil)
-        frame.origin = NSMakePoint(floor(NSMidX([window frame]) - W / 2), floor(NSMaxY([window frame]) - 60 - H));
-    p->panel = [[NSPanel alloc] initWithContentRect:frame styleMask:NSTitledWindowMask backing:NSBackingStoreBuffered defer:NO];
-    [p->panel setTitle:NSLocalizedString(@"Copy", @"")];
-    [p->panel setLevel:NSFloatingWindowLevel];
-    [p->panel setReleasedWhenClosed:NO];
-    content = [p->panel contentView];
-    [content addSubview:label(message, [NSFont systemFontOfSize:12], NSMakeRect(20, H - 34, W - 40, 18))];
-    p->bar = [[[NSProgressIndicator alloc] initWithFrame:NSMakeRect(20, H - 58, W - 40, 16)] autorelease];
-    [p->bar setStyle:NSProgressIndicatorBarStyle];
-    [p->bar setIndeterminate:YES];
-    [p->bar setMinValue:0];
-    [p->bar setMaxValue:100];
-    [content addSubview:p->bar];
-    p->detail = label(NSLocalizedString(@"Preparing…", @""), [NSFont systemFontOfSize:11], NSMakeRect(20, 12, W - 40, 16));
-    [content addSubview:p->detail];
-    p->dests = [dests copy];
-    p->timer = [NSTimer scheduledTimerWithTimeInterval:0.5 target:p selector:@selector(tick:) userInfo:nil repeats:YES];
-    [openProgress addObject:p];
-    [p->panel orderFront:nil];
-    return p;
 }
 
 // an eject arrow over a bar, like the sidebar's eject buttons
@@ -795,7 +745,7 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
     return _sidebarHidden;
 }
 
-// visible entries of a folder, folders and files mixed and sorted by name like Finder
+// visible entries of a folder in the order the View menu asks for
 - (NSArray *)entriesAtPath:(NSString *)path
 {
     return [self entriesAtPath:path error:NULL];
@@ -804,25 +754,31 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
 - (NSArray *)entriesAtPath:(NSString *)path error:(NSError **)error
 {
     NSFileManager *fm = [NSFileManager defaultManager];
-    NSArray *names = [[fm contentsOfDirectoryAtPath:path error:error] sortedArrayUsingSelector:@selector(caseInsensitiveCompare:)];
+    NSArray *names = [fm contentsOfDirectoryAtPath:path error:error];
     NSMutableArray *entries = [NSMutableArray array];
-    BOOL hidden = FinderShowsHidden();
 
     if (names == nil)
         return nil;
+    loadOptions();
 
     for (NSString *n in names) {
         FinderEntry *e;
         BOOL dir = NO;
-        struct stat st;
+        struct stat st = { 0 };
 
-        if (!hidden && [n hasPrefix:@"."])
+        if (!options.hidden && [n hasPrefix:@"."])
             continue;
         e = [[[FinderEntry alloc] init] autorelease];
         e->name = [n retain];
         e->full = [[path stringByAppendingPathComponent:n] retain];
         [fm fileExistsAtPath:e->full isDirectory:&dir];
         e->alias = lstat([e->full fileSystemRepresentation], &st) == 0 && S_ISLNK(st.st_mode);
+        // an alias counts as what it points at, unless that is gone
+        if (e->alias)
+            stat([e->full fileSystemRepresentation], &st);
+        e->size = dir ? 0 : st.st_size;
+        e->modified = st.st_mtimespec.tv_sec;
+        e->created = st.st_birthtimespec.tv_sec;
         if (dir && [[n pathExtension] isEqualToString:@"app"]) {
             e->kind = KindApp;
             [e->name release];
@@ -838,9 +794,18 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
             e->icon = [iconForPath(e->full) retain];
         } else {
             e->kind = KindFile;
+            if (!options.extensions && [[n stringByDeletingPathExtension] length] > 0) {
+                [e->name release];
+                e->name = [[n stringByDeletingPathExtension] retain];
+            }
         }
         [entries addObject:e];
     }
+    [entries sortUsingComparator:^NSComparisonResult(FinderEntry *a, FinderEntry *b) {
+        if (options.foldersFirst && (a->kind == KindFolder) != (b->kind == KindFolder))
+            return a->kind == KindFolder ? NSOrderedAscending : NSOrderedDescending;
+        return options.reversed ? compareEntries(b, a, options.sort) : compareEntries(a, b, options.sort);
+    }];
     return entries;
 }
 
@@ -890,9 +855,42 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
 - (NSRect)gridRect
 {
     NSRect b = [self bounds];
-    CGFloat x = [self mainX];
+    CGFloat x = [self mainX], top = TB_H + 1 + (options.list ? ROW_H : 0);
 
-    return NSMakeRect(x, TB_H + 1, NSWidth(b) - x, NSHeight(b) - TB_H - 1 - STATUS_H - 1);
+    return NSMakeRect(x, top, NSWidth(b) - x, NSHeight(b) - top - NSHeight([self pathBarRect]) - NSHeight([self statusRect]));
+}
+
+// the bars at the foot are a choice each, with the line above them
+- (NSRect)statusRect
+{
+    NSRect b = [self bounds];
+    CGFloat h = options.status ? FOOT_H + 1 : 0;
+
+    return NSMakeRect([self mainX], NSHeight(b) - h, NSWidth(b) - [self mainX], h);
+}
+
+- (NSRect)pathBarRect
+{
+    NSRect status = [self statusRect];
+    CGFloat h = options.path ? FOOT_H + 1 : 0;
+
+    return NSMakeRect(NSMinX(status), NSMinY(status) - h, NSWidth(status), h);
+}
+
+// the list's columns: what each sorts by, its title and where it stands. A narrow window drops the dates
+- (NSArray *)columnList
+{
+    CGFloat x = [self mainX] + GRID_PAD, right = NSWidth([self bounds]) - GRID_PAD;
+    BOOL dates = right - x > KIND_W + SIZE_W + DATE_W + 160;
+    CGFloat kind = right - KIND_W, size = kind - SIZE_W, date = size - (dates ? DATE_W : 0);
+    NSMutableArray *list = [NSMutableArray array];
+
+    [list addObject:@[ @"Name", NSLocalizedString(@"Name", @""), @(x), @(date - x) ]];
+    if (dates)
+        [list addObject:@[ @"DateModified", NSLocalizedString(@"Date Modified", @""), @(date), @(DATE_W) ]];
+    [list addObject:@[ @"Size", NSLocalizedString(@"Size", @""), @(size), @(SIZE_W) ]];
+    [list addObject:@[ @"Kind", NSLocalizedString(@"Kind", @""), @(kind), @(KIND_W) ]];
+    return list;
 }
 
 - (NSRect)backButtonRect
@@ -924,6 +922,8 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
     CGFloat inner = NSWidth(grid) - 2 * GRID_PAD;
     CGFloat w = floor((inner - (cols - 1) * COL_GAP) / cols);
 
+    if (options.list)
+        return NSMakeRect(NSMinX(grid), NSMinY(grid) + i * ROW_H - _scroll, NSWidth(grid), ROW_H);
     return NSMakeRect(NSMinX(grid) + GRID_PAD + (i % cols) * (w + COL_GAP),
                       NSMinY(grid) + GRID_PAD + (i / cols) * (ITEM_H + ROW_GAP) - _scroll, w, ITEM_H);
 }
@@ -932,6 +932,8 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
 {
     NSInteger rows = ([_entries count] + [self columns] - 1) / [self columns];
 
+    if (options.list)
+        return [_entries count] * ROW_H + GRID_PAD;
     return 2 * GRID_PAD + rows * ITEM_H + MAX(0, rows - 1) * ROW_GAP;
 }
 
@@ -1032,17 +1034,89 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
         [themed drawInRect:r fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil];
         return;
     }
-    NSRect page = NSMakeRect(NSMidX(r) - 24, NSMinY(r) + 4, 48, 56);
-    NSDictionary *attrs = @{ NSFontAttributeName: font(@"SourceCodePro-Bold", 9), NSForegroundColorAttributeName: rgb(0x77, 0x77, 0x77) };
+    CGFloat k = NSWidth(r) / 64;
+    NSRect page = NSMakeRect(NSMidX(r) - 24 * k, NSMinY(r) + 4 * k, 48 * k, 56 * k);
+    NSDictionary *attrs = @{ NSFontAttributeName: font(@"SourceCodePro-Bold", 9 * k), NSForegroundColorAttributeName: rgb(0x77, 0x77, 0x77) };
     NSSize size;
 
-    ext = [[ext uppercaseString] length] > 0 ? fitted([ext uppercaseString], attrs, 40) : @"";
+    ext = [[ext uppercaseString] length] > 0 ? fitted([ext uppercaseString], attrs, 40 * k) : @"";
     size = [ext sizeWithAttributes:attrs];
     [rgb(0xc8, 0xc8, 0xc8) setFill];
     [[NSBezierPath bezierPathWithRoundedRect:page xRadius:2 yRadius:2] fill];
     [rgb(0xfa, 0xfa, 0xfa) setFill];
     [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(page, 1, 1) xRadius:1.5 yRadius:1.5] fill];
-    [ext drawAtPoint:NSMakePoint(floor(NSMidX(page) - size.width / 2), NSMaxY(page) - 8 - size.height) withAttributes:attrs];
+    // a list row's page is too small for letters
+    if (k >= 0.5)
+        [ext drawAtPoint:NSMakePoint(floor(NSMidX(page) - size.width / 2), NSMaxY(page) - 8 * k - size.height) withAttributes:attrs];
+}
+
+- (void)drawIcon:(FinderEntry *)e in:(NSRect)r
+{
+    if (e->kind == KindFile)
+        [self drawDocument:r extension:[e->full pathExtension]];
+    else
+        [iconImage(e->icon, NSWidth(r) <= 16) drawInRect:r fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil];
+    if (e->alias && NSWidth(r) >= 32)
+        drawAliasBadge(r, YES);
+}
+
+- (void)drawListHeader
+{
+    NSRect b = [self bounds];
+    CGFloat x = [self mainX], y = TB_H + 1;
+    NSDictionary *attrs = @{ NSFontAttributeName: font(@"Inter-Medium", 11), NSForegroundColorAttributeName: rgb(0x77, 0x77, 0x77) };
+
+    [paper() setFill];
+    NSRectFill(NSMakeRect(x, y, NSWidth(b) - x, ROW_H));
+    [rgb(0xe2, 0xe2, 0xe2) setFill];
+    NSRectFill(NSMakeRect(x, y + ROW_H - 1, NSWidth(b) - x, 1));
+    for (NSArray *column in [self columnList]) {
+        BOOL sorted = [column[0] isEqualToString:options.sort];
+        NSString *title = sorted ? [column[1] stringByAppendingString:options.reversed ? @" ▾" : @" ▴"] : column[1];
+
+        [fitted(title, attrs, [column[3] doubleValue] - 8) drawAtPoint:NSMakePoint([column[2] doubleValue], y + 4) withAttributes:attrs];
+    }
+}
+
+- (void)drawRow:(NSUInteger)i in:(NSRect)row
+{
+    FinderEntry *e = [_entries objectAtIndex:i];
+    BOOL sel = [_selection containsIndex:i];
+    NSDictionary *name = @{ NSFontAttributeName: font(@"Inter-Regular", 12),
+                            NSForegroundColorAttributeName: sel ? [NSColor whiteColor] : rgb(0x1b, 0x1b, 0x1b) };
+    NSDictionary *rest = @{ NSFontAttributeName: font(@"Inter-Regular", 11),
+                            NSForegroundColorAttributeName: sel ? [NSColor whiteColor] : rgb(0x77, 0x77, 0x77) };
+    static NSDateFormatter *dates;
+
+    if (dates == nil) {
+        dates = [[NSDateFormatter alloc] init];
+        [dates setDateStyle:NSDateFormatterMediumStyle];
+        [dates setTimeStyle:NSDateFormatterShortStyle];
+    }
+    if (sel) {
+        [[NSColor controlAccentColor] setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(row, 6, 0) xRadius:5 yRadius:5] fill];
+    } else if (i % 2) {
+        [[NSColor colorWithCalibratedWhite:darkNow() ? 1 : 0 alpha:0.035] setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(row, 6, 0) xRadius:5 yRadius:5] fill];
+    }
+    for (NSArray *column in [self columnList]) {
+        CGFloat x = [column[2] doubleValue], w = [column[3] doubleValue] - 8;
+        NSString *text;
+
+        if ([column[0] isEqualToString:@"Name"]) {
+            [self drawIcon:e in:NSMakeRect(x, NSMinY(row) + 3, 16, 16)];
+            [fitted(e->name, name, w - 22) drawAtPoint:NSMakePoint(x + 22, NSMinY(row) + 3) withAttributes:name];
+            continue;
+        }
+        if ([column[0] isEqualToString:@"DateModified"])
+            text = [dates stringFromDate:[NSDate dateWithTimeIntervalSince1970:e->modified]];
+        else if ([column[0] isEqualToString:@"Size"])
+            text = e->kind == KindFile ? FinderByteString((unsigned long long)e->size) : @"—";
+        else
+            text = kindName(e);
+        [fitted(text, rest, w) drawAtPoint:NSMakePoint(x, NSMinY(row) + 4) withAttributes:rest];
+    }
 }
 
 - (void)drawGrid
@@ -1068,18 +1142,17 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
 
         if (NSMaxY(cell) < NSMinY(grid) || NSMinY(cell) > NSMaxY(grid))
             continue;
+        if (options.list) {
+            [self drawRow:i in:cell];
+            continue;
+        }
         if (sel && PDThemeDrawPart(@"finderIconSelection", nil, NSInsetRect(iconRect, -4, -4), [self isFlipped], darkNow()))
             ;
         else if (sel) {
             [[NSColor colorWithCalibratedWhite:darkNow() ? 1 : 0 alpha:0.08] setFill];
             [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(iconRect, -4, -4) xRadius:6 yRadius:6] fill];
         }
-        if (e->kind == KindFile)
-            [self drawDocument:iconRect extension:[e->name pathExtension]];
-        else
-            [iconImage(e->icon, NO) drawInRect:iconRect fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil];
-        if (e->alias)
-            drawAliasBadge(iconRect, YES);
+        [self drawIcon:e in:iconRect];
 
         text = fitted(e->name, attrs, NSWidth(cell) - 10);
         size = [text sizeWithAttributes:attrs];
@@ -1104,22 +1177,73 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
     [NSGraphicsContext restoreGraphicsState];
 }
 
+// a bar at the foot: its paper and the line above it
+- (void)drawBar:(NSRect)bar
+{
+    [paper() setFill];
+    NSRectFill(bar);
+    [rgb(0xe2, 0xe2, 0xe2) setFill];
+    NSRectFill(NSMakeRect(NSMinX(bar), NSMinY(bar), NSWidth(bar), 1));
+}
+
+- (NSDictionary *)barAttrs
+{
+    return @{ NSFontAttributeName: font(@"Inter-Regular", 11), NSForegroundColorAttributeName: rgb(0x77, 0x77, 0x77) };
+}
+
 - (void)drawStatus
 {
-    NSRect b = [self bounds];
-    CGFloat x = [self mainX];
-    NSDictionary *attrs = @{ NSFontAttributeName: font(@"Inter-Regular", 11), NSForegroundColorAttributeName: rgb(0x77, 0x77, 0x77) };
-    NSUInteger n = [_entries count];
+    NSRect bar = [self statusRect];
+    NSDictionary *attrs = [self barAttrs];
+    NSUInteger n = [_entries count], picked = [_selection count];
     NSString *text = [NSString stringWithFormat:n == 1 ? NSLocalizedString(@"%lu item", @"") : NSLocalizedString(@"%lu items", @""), (unsigned long)n];
-    NSSize size = [text sizeWithAttributes:attrs];
-    CGFloat top = NSHeight(b) - STATUS_H;
+    struct statfs sf;
+    NSSize size;
 
-    [paper() setFill];
-    NSRectFill(NSMakeRect(x, top - 1, NSWidth(b) - x, STATUS_H + 1));
-    [rgb(0xe2, 0xe2, 0xe2) setFill];
-    NSRectFill(NSMakeRect(x, top - 1, NSWidth(b) - x, 1));
-    [text drawAtPoint:NSMakePoint(floor(x + (NSWidth(b) - x - size.width) / 2), top + floor((STATUS_H - size.height) / 2))
-       withAttributes:attrs];
+    if (picked > 0)
+        text = [NSString stringWithFormat:NSLocalizedString(@"%lu of %lu selected", @""), (unsigned long)picked, (unsigned long)n];
+    if (statfs([_path fileSystemRepresentation], &sf) == 0)
+        text = [NSString stringWithFormat:NSLocalizedString(@"%@, %@ available", @""), text, FinderByteString((unsigned long long)sf.f_bavail * sf.f_bsize)];
+    size = [text sizeWithAttributes:attrs];
+    [self drawBar:bar];
+    [text drawAtPoint:NSMakePoint(floor(NSMidX(bar) - size.width / 2), NSMinY(bar) + 1 + floor((FOOT_H - size.height) / 2)) withAttributes:attrs];
+}
+
+// the folders from the disk down to this one: name, path, x and width of each
+- (NSArray *)pathSteps
+{
+    NSDictionary *attrs = [self barAttrs];
+    NSMutableArray *paths = [NSMutableArray arrayWithObject:_path], *steps = [NSMutableArray array];
+    CGFloat x = NSMinX([self pathBarRect]) + GRID_PAD;
+
+    while (![[paths firstObject] isEqualToString:@"/"] && [[paths firstObject] isAbsolutePath])
+        [paths insertObject:[[paths firstObject] stringByDeletingLastPathComponent] atIndex:0];
+    for (NSString *path in paths) {
+        NSString *name = [path isEqualToString:@"/"] ? @"PureDarwin" : [path lastPathComponent];
+        CGFloat w = ceil([name sizeWithAttributes:attrs].width);
+
+        [steps addObject:@[ name, path, @(x), @(w) ]];
+        x += w + 18;
+    }
+    return steps;
+}
+
+- (void)drawPathBar
+{
+    NSRect bar = [self pathBarRect];
+    NSDictionary *attrs = [self barAttrs];
+
+    [self drawBar:bar];
+    [NSGraphicsContext saveGraphicsState];
+    [NSBezierPath clipRect:bar];
+    for (NSArray *step in [self pathSteps]) {
+        CGFloat x = [step[2] doubleValue];
+
+        if (![step[1] isEqualToString:@"/"])
+            [@"›" drawAtPoint:NSMakePoint(x - 12, NSMinY(bar) + 6) withAttributes:attrs];
+        [step[0] drawAtPoint:NSMakePoint(x, NSMinY(bar) + 6) withAttributes:attrs];
+    }
+    [NSGraphicsContext restoreGraphicsState];
 }
 
 - (void)drawRect:(NSRect)dirty
@@ -1131,7 +1255,12 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
         [self drawSidebar];
     [self drawToolbar];
     [self drawGrid];
-    [self drawStatus];
+    if (options.list)
+        [self drawListHeader];
+    if (options.path)
+        [self drawPathBar];
+    if (options.status)
+        [self drawStatus];
 }
 
 - (NSInteger)itemAtPoint:(NSPoint)p
@@ -1210,6 +1339,20 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
     // the toolbar and the sidebar's top stand in for the title bar
     if (p.y < TB_H || (!_sidebarHidden && p.x < SIDE_W && p.y < SIDE_TOP)) {
         [[self window] performWindowDragWithEvent:event];
+        return;
+    }
+    if (options.list && p.y >= TB_H && p.y < NSMinY([self gridRect])) {
+        for (NSArray *column in [self columnList]) {
+            if (p.x >= [column[2] doubleValue] && p.x < [column[2] doubleValue] + [column[3] doubleValue])
+                [self sortWindowsBy:column[0]];
+        }
+        return;
+    }
+    if (NSPointInRect(p, [self pathBarRect])) {
+        for (NSArray *step in [self pathSteps]) {
+            if (p.x >= [step[2] doubleValue] && p.x < [step[2] doubleValue] + [step[3] doubleValue])
+                [self goToPath:step[1]];
+        }
         return;
     }
     if (!NSPointInRect(p, [self gridRect]))
@@ -1434,7 +1577,7 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
 
     // already in the Trash, or in a folder only an administrator may change (/Applications): the Trash is
     // out of reach there, the way further is deleting for good, after the confirmation and the password
-    if ([self inTrash] || needsHelper(_path)) {
+    if ([self inTrash] || FinderNeedsHelper(_path)) {
         [self deleteImmediately:sender];
         return;
     }
@@ -1482,7 +1625,6 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
 {
     NSArray *paths = [self selectedPaths];
     NSAlert *alert;
-    NSMutableDictionary *putBack = readPutBackList();
 
     if ([paths count] == 0)
         return;
@@ -1495,48 +1637,31 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
     [alert addButtonWithTitle:NSLocalizedString(@"Delete", @"")];
     [alert addButtonWithTitle:NSLocalizedString(@"Cancel", @"")];
     FinderRunSheet(alert, [self window], ^(NSInteger code) {
-        NSString *failed = nil;
-        NSError *error = nil;
-
         if (code != NSAlertFirstButtonReturn)
             return;
-        InstallJob job = { NULL, 0 };
+        BOOL trash = [self inTrash];
 
-        for (NSString *path in paths) {
-            BOOL removed = needsHelper([path stringByDeletingLastPathComponent])
-                ? helperRemove(&job, path, &error)
-                : [[NSFileManager defaultManager] removeItemAtPath:path error:&error];
+        [FinderJob remove:paths window:[self window] done:^(NSArray *gone, NSString *failed, NSError *error) {
+            if (trash) {
+                NSMutableDictionary *putBack = readPutBackList();
 
-            if (!removed) {
-                // a cancelled password dialog is an answer, not an error
-                if (!job.cancelled)
-                    failed = path;
-                break;
+                for (NSString *path in gone)
+                    [putBack removeObjectForKey:[path lastPathComponent]];
+                [putBack writeToFile:putBackListPath() atomically:YES];
             }
-            [putBack removeObjectForKey:[path lastPathComponent]];
-        }
-        jobClose(&job);
-        if ([self inTrash])
-            [putBack writeToFile:putBackListPath() atomically:YES];
-        [self reloadSelecting:@[]];
-        // the confirmation sheet is still closing, the error gets the window next turn
-        if (failed != nil) {
-            NSString *message = [NSString stringWithFormat:NSLocalizedString(@"“%@” couldn’t be deleted.", @""), [failed lastPathComponent]];
-            [error retain];
-            dispatch_async(dispatch_get_main_queue(), ^{
-                FinderShowError([self window], message, error);
-                [error release];
-            });
-        }
+            [self reload];
+            if (failed != nil)
+                FinderShowError([self window], [NSString stringWithFormat:NSLocalizedString(@"“%@” couldn’t be deleted.", @""),
+                                                [failed lastPathComponent]], error);
+        }];
     });
 }
 
 - (IBAction)renameSelection:(id)sender
 {
-    NSString *path = [[self selectedPaths] firstObject], *name, *dest;
+    NSString *path = [[self selectedPaths] firstObject];
     NSTextField *field;
     NSAlert *alert;
-    NSError *error = nil;
 
     if (path == nil || [_selection count] != 1)
         return;
@@ -1571,7 +1696,7 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
     if ([name length] == 0 || [name isEqualToString:[path lastPathComponent]])
         return;
     if ([name rangeOfString:@"/"].location != NSNotFound || [name isEqualToString:@"."] || [name isEqualToString:@".."] ||
-        ([name hasPrefix:@"."] && !FinderShowsHidden())) {
+        ([name hasPrefix:@"."] && !options.hidden)) {
         NSAlert *bad = [[[NSAlert alloc] init] autorelease];
 
         [bad setMessageText:[NSString stringWithFormat:NSLocalizedString(@"The name “%@” can’t be used.", @""), name]];
@@ -1589,50 +1714,6 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
     }
     FinderShowError([self window], [NSString stringWithFormat:NSLocalizedString(@"“%@” couldn’t be renamed.", @""),
                                     [path lastPathComponent]], error);
-}
-
-// copies paths into the current folder, a name already there gets a number, or "copy" for a duplicate
-- (NSArray *)copyPaths:(NSArray *)paths into:(NSString *)folder suffix:(NSString *)suffix move:(BOOL)move
-{
-    NSFileManager *fm = [NSFileManager defaultManager];
-    NSMutableArray *made = [NSMutableArray array];
-    InstallJob job = { NULL, 0 };
-    BOOL helper = needsHelper(folder);
-
-    for (NSString *path in paths) {
-        NSString *dest = [folder stringByAppendingPathComponent:[path lastPathComponent]];
-        NSError *error = nil;
-        BOOL ok;
-
-        if (move && [[path stringByDeletingLastPathComponent] isEqualToString:folder])
-            continue;
-        // a folder can't go inside itself
-        if ([[folder stringByAppendingString:@"/"] hasPrefix:[path stringByAppendingString:@"/"]]) {
-            FinderShowError([self window], [NSString stringWithFormat:NSLocalizedString(@"“%@” can’t be copied into itself.", @""),
-                                            [path lastPathComponent]], nil);
-            break;
-        }
-        if (suffix != nil || [fm fileExistsAtPath:dest])
-            dest = freeName(folder, [path lastPathComponent], suffix);
-        if (helper)
-            ok = helperCopy(&job, path, dest, &error) && (!move || [fm removeItemAtPath:path error:&error]);
-        else
-            ok = move ? [fm moveItemAtPath:path toPath:dest error:&error] : [fm copyItemAtPath:path toPath:dest error:&error];
-        if (!ok && job.cancelled)
-            break;
-        if (!ok) {
-            FinderShowError([self window], [NSString stringWithFormat:move ? NSLocalizedString(@"“%@” couldn’t be moved.", @"")
-                                                                           : NSLocalizedString(@"“%@” couldn’t be copied.", @""),
-                                            [path lastPathComponent]], error);
-            // a half-written copy is worse than none
-            if (!move && !helper)
-                [fm removeItemAtPath:dest error:NULL];
-            break;
-        }
-        [made addObject:dest];
-    }
-    jobClose(&job);
-    return made;
 }
 
 // DMG installers use a directory symlink as their Applications drop target.
@@ -1715,7 +1796,7 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
         if (op == NSDragOperationLink)
             reloadWindowsShowing(folder, [self makeAliases:paths into:folder]);
         else
-            [self transferPaths:paths into:folder move:move];
+            [self transferPaths:paths into:folder suffix:nil move:move];
     });
     return YES;
 }
@@ -1735,40 +1816,53 @@ static void reloadWindowsShowing(NSString *folder, NSArray *made)
     }
 }
 
-// a move on one disk is a rename and happens now, copies and moves between disks run in the background
-- (void)transferPaths:(NSArray *)paths into:(NSString *)folder move:(BOOL)move
+// a move on one disk is a rename and happens now, copies and moves between disks run in the background. A name already
+// there gets a number, or the suffix for a duplicate
+- (void)transferPaths:(NSArray *)paths into:(NSString *)folder suffix:(NSString *)suffix move:(BOOL)move
 {
-    NSMutableArray *sources = [NSMutableArray array], *dests = [NSMutableArray array];
+    NSMutableArray *sources = [NSMutableArray array], *dests = [NSMutableArray array], *made = [NSMutableArray array];
     NSFileManager *fm = [NSFileManager defaultManager];
-    BOOL quick = move;
+    BOOL quick = move && !FinderNeedsHelper(folder);
     NSString *message;
-    FinderProgress *progress;
+    FinderJobDone done = ^(NSArray *finished, NSString *failed, NSError *error) {
+        reloadWindowsShowing(folder, finished);
+        if (failed != nil)
+            FinderShowError([self window], [NSString stringWithFormat:move ? NSLocalizedString(@"“%@” couldn’t be moved.", @"")
+                                                                           : NSLocalizedString(@"“%@” couldn’t be copied.", @""),
+                                            [failed lastPathComponent]], error);
+    };
 
     for (NSString *path in paths) {
         NSString *dest = [folder stringByAppendingPathComponent:[path lastPathComponent]];
 
         if (move && [[path stringByDeletingLastPathComponent] isEqualToString:folder])
             continue;
+        // a folder can't go inside itself
         if ([[folder stringByAppendingString:@"/"] hasPrefix:[path stringByAppendingString:@"/"]]) {
             FinderShowError([self window], [NSString stringWithFormat:NSLocalizedString(@"“%@” can’t be copied into itself.", @""),
                                             [path lastPathComponent]], nil);
             return;
         }
-        if ([fm fileExistsAtPath:dest] || [dests containsObject:dest])
-            dest = freeName(folder, [path lastPathComponent], nil);
+        if (suffix != nil || [fm fileExistsAtPath:dest])
+            dest = freeName(folder, [path lastPathComponent], suffix);
         if (move && !sameVolume([path stringByDeletingLastPathComponent], folder))
             quick = NO;
-        // a move into /Applications is a copy by the helper, then the original goes
         [sources addObject:path];
         [dests addObject:dest];
     }
     if ([sources count] == 0)
         return;
-    BOOL helper = needsHelper(folder);
-    if (helper)
-        quick = NO;
     if (quick) {
-        reloadWindowsShowing(folder, [self copyPaths:sources into:folder suffix:nil move:YES]);
+        NSString *failed = nil;
+        NSError *error = nil;
+
+        for (NSUInteger i = 0; i < [sources count] && failed == nil; i++) {
+            if ([fm moveItemAtPath:sources[i] toPath:dests[i] error:&error])
+                [made addObject:dests[i]];
+            else
+                failed = sources[i];
+        }
+        done(made, failed, error);
         return;
     }
     message = [sources count] == 1
@@ -1776,62 +1870,7 @@ static void reloadWindowsShowing(NSString *folder, NSArray *made)
                                      [sources[0] lastPathComponent], [folder lastPathComponent]]
         : [NSString stringWithFormat:move ? NSLocalizedString(@"Moving %lu items to “%@”", @"") : NSLocalizedString(@"Copying %lu items to “%@”", @""),
                                      (unsigned long)[sources count], [folder lastPathComponent]];
-    // the helper builds in a hidden folder next to the final name, which is what the meter watches
-    NSMutableArray *watched = [NSMutableArray array];
-    for (NSString *d in dests) {
-        char temp[PATH_MAX];
-
-        pdai_temp_path([d fileSystemRepresentation], temp, sizeof(temp));
-        [watched addObject:helper ? [NSString stringWithUTF8String:temp] : d];
-    }
-    progress = [showProgress([self window], message, watched) retain];
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        NSFileManager *own = [[NSFileManager alloc] init];
-        NSMutableArray *made = [NSMutableArray array];
-        unsigned long long total = 0;
-        NSString *failed = nil;
-        NSError *error = nil;
-        InstallJob job = { NULL, 0 };
-
-        for (NSString *src in sources)
-            total += sizeOfPath(src);
-        dispatch_async(dispatch_get_main_queue(), ^{
-            progress->total = total;
-        });
-        for (NSUInteger i = 0; i < [sources count]; i++) {
-            NSString *src = sources[i], *dest = dests[i];
-            BOOL ok = helper ? helperCopy(&job, src, dest, &error) : [own copyItemAtPath:src toPath:dest error:&error];
-
-            // a move between disks is a copy, then the original goes
-            if (ok && move)
-                ok = [own removeItemAtPath:src error:&error];
-            if (!ok) {
-                // a half-written copy is worse than none (the helper leaves nothing of its own)
-                if (!move && !helper)
-                    [own removeItemAtPath:dest error:NULL];
-                // a cancelled password dialog is an answer, not an error
-                if (!job.cancelled) {
-                    failed = src;
-                    [error retain];
-                }
-                break;
-            }
-            [made addObject:dest];
-        }
-        jobClose(&job);
-        [own release];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [progress finish];
-            [progress release];
-            reloadWindowsShowing(folder, made);
-            if (failed != nil) {
-                FinderShowError([self window], [NSString stringWithFormat:move ? NSLocalizedString(@"“%@” couldn’t be moved.", @"")
-                                                                               : NSLocalizedString(@"“%@” couldn’t be copied.", @""),
-                                                [failed lastPathComponent]], error);
-                [error release];
-            }
-        });
-    });
+    [FinderJob copy:sources to:dests move:move message:message window:[self window] done:done];
 }
 
 // an alias is a symbolic link, named for the original, with "alias" added in the original's own folder
@@ -1870,7 +1909,7 @@ static void reloadWindowsShowing(NSString *folder, NSArray *made)
 
 - (IBAction)duplicate:(id)sender
 {
-    [self reloadSelecting:[self copyPaths:[self selectedPaths] into:_path suffix:NSLocalizedString(@"copy", @"") move:NO]];
+    [self transferPaths:[self selectedPaths] into:_path suffix:NSLocalizedString(@"copy", @"") move:NO];
 }
 
 // the selected items go on the pasteboard as file names, as Finder puts them
@@ -1902,29 +1941,13 @@ static void reloadWindowsShowing(NSString *folder, NSArray *made)
 
 - (IBAction)paste:(id)sender
 {
-    [self transferPaths:[self pasteboardPaths] into:_path move:NO];
+    [self transferPaths:[self pasteboardPaths] into:_path suffix:nil move:NO];
 }
 
 // Move Item Here, option-command-V, moves what was copied
 - (IBAction)moveItemsHere:(id)sender
 {
-    [self transferPaths:[self pasteboardPaths] into:_path move:YES];
-}
-
-static unsigned long long sizeOfPath(NSString *path)
-{
-    NSFileManager *fm = [[[NSFileManager alloc] init] autorelease];
-    NSDictionary *attrs = [fm attributesOfItemAtPath:path error:NULL];
-    unsigned long long total;
-
-    if (attrs == nil)
-        return 0;
-    total = [attrs fileSize];
-    if ([[attrs fileType] isEqualToString:NSFileTypeDirectory]) {
-        for (NSString *child in [fm contentsOfDirectoryAtPath:path error:NULL])
-            total += sizeOfPath([path stringByAppendingPathComponent:child]);
-    }
-    return total;
+    [self transferPaths:[self pasteboardPaths] into:_path suffix:nil move:YES];
 }
 
 - (IBAction)getInfo:(id)sender
@@ -1934,7 +1957,7 @@ static unsigned long long sizeOfPath(NSString *path)
     NSDateFormatter *dates = [[[NSDateFormatter alloc] init] autorelease];
     NSAlert *alert = [[[NSAlert alloc] init] autorelease];
     BOOL dir = [[attrs fileType] isEqualToString:NSFileTypeDirectory];
-    unsigned long long size = dir ? sizeOfPath(path) : [attrs fileSize];
+    unsigned long long size = dir ? FinderSizeOfPath(path) : [attrs fileSize];
     NSString *kind = dir ? ([[path pathExtension] isEqualToString:@"app"] ? NSLocalizedString(@"Application", @"") : NSLocalizedString(@"Folder", @""))
                          : NSLocalizedString(@"Document", @"");
 
@@ -2016,7 +2039,120 @@ static NSMenuItem *contextItem(NSMenu *menu, NSString *title, SEL action, id tar
     return item;
 }
 
-// right click: a sidebar disk, the items under the pointer, or the folder itself
+static NSMenuItem *submenu(NSMenu *menu, NSString *title)
+{
+    NSMenuItem *item = [menu addItemWithTitle:title action:NULL keyEquivalent:@""];
+
+    [item setSubmenu:[[[NSMenu alloc] initWithTitle:title] autorelease]];
+    return item;
+}
+
+void FinderAddViewMenus(NSMenu *menu, id target, BOOL desktop)
+{
+    NSMenu *sort = [submenu(menu, NSLocalizedString(@"Sort By", @"")) submenu];
+    NSMenu *size = [submenu(menu, NSLocalizedString(@"Icon Size", @"")) submenu];
+
+    if (desktop)
+        contextItem(sort, NSLocalizedString(@"None", @""), @selector(sortBy:), target, @"None");
+    for (NSArray *choice in @[ @[ @"Name", NSLocalizedString(@"Name", @"") ], @[ @"Kind", NSLocalizedString(@"Kind", @"") ],
+                               @[ @"DateModified", NSLocalizedString(@"Date Modified", @"") ],
+                               @[ @"DateCreated", NSLocalizedString(@"Date Created", @"") ], @[ @"Size", NSLocalizedString(@"Size", @"") ] ])
+        contextItem(sort, choice[1], @selector(sortBy:), target, choice[0]);
+    for (NSArray *choice in @[ @[ @48, NSLocalizedString(@"Small", @"") ], @[ @64, NSLocalizedString(@"Medium", @"") ],
+                               @[ @96, NSLocalizedString(@"Large", @"") ], @[ @128, NSLocalizedString(@"Extra Large", @"") ] ])
+        contextItem(size, choice[1], @selector(changeIconSize:), target, choice[0]);
+}
+
+// the choices of the View menu, also for a click on a bar or beside the folder's items
+- (void)addViewItems:(NSMenu *)menu
+{
+    contextItem(menu, NSLocalizedString(@"as Icons", @""), @selector(changeView:), self, @NO);
+    contextItem(menu, NSLocalizedString(@"as List", @""), @selector(changeView:), self, @YES);
+    FinderAddViewMenus(menu, self, NO);
+    [menu addItem:[NSMenuItem separatorItem]];
+    contextItem(menu, @"", @selector(toggleSidebar:), self, nil);
+    contextItem(menu, NSLocalizedString(@"Show Path Bar", @""), @selector(toggleOption:), self, @"ShowPathBar");
+    contextItem(menu, NSLocalizedString(@"Show Status Bar", @""), @selector(toggleOption:), self, @"ShowStatusBar");
+    contextItem(menu, NSLocalizedString(@"Show Hidden Files", @""), @selector(toggleOption:), self, @"ShowHiddenFiles");
+    [menu addItem:[NSMenuItem separatorItem]];
+    contextItem(menu, NSLocalizedString(@"Settings…", @""), @selector(showSettings:), nil, nil);
+}
+
+void FinderReloadAll(void)
+{
+    for (NSWindow *w in [NSApp windows]) {
+        if ([[w contentView] isKindOfClass:[FinderView class]])
+            [(FinderView *)[w contentView] reload];
+    }
+}
+
+- (IBAction)changeView:(id)sender
+{
+    FinderSetPref(@"ListView", [sender representedObject]);
+    FinderReloadAll();
+}
+
+- (IBAction)toggleOption:(id)sender
+{
+    NSString *key = [sender representedObject];
+
+    FinderSetPref(key, @(!FinderOption(key)));
+    FinderReloadAll();
+}
+
+- (NSString *)sortKey
+{
+    return options.sort;
+}
+
+- (NSString *)iconSizeKey
+{
+    return @"IconSize";
+}
+
+- (IBAction)changeIconSize:(id)sender
+{
+    FinderSetPref([self iconSizeKey], [sender representedObject]);
+    FinderReloadAll();
+}
+
+// the same column again turns the order around
+- (void)sortWindowsBy:(NSString *)sort
+{
+    FinderSetPref(@"SortReversed", @([sort isEqualToString:options.sort] && !options.reversed));
+    FinderSetPref(@"SortBy", sort);
+    FinderReloadAll();
+}
+
+- (IBAction)sortBy:(id)sender
+{
+    [self sortWindowsBy:[sender representedObject]];
+}
+
+- (IBAction)openInNewWindow:(id)sender
+{
+    NSString *folder = [sender representedObject];
+
+    if (folder != nil) {
+        [_delegate finderView:self openFolder:folder];
+        return;
+    }
+    for (FinderEntry *e in [_entries objectsAtIndexes:_selection]) {
+        if (e->kind == KindFolder)
+            [_delegate finderView:self openFolder:e->full];
+    }
+}
+
+- (IBAction)copyPath:(id)sender
+{
+    NSPasteboard *pb = [NSPasteboard generalPasteboard];
+    NSArray *paths = [_selection count] ? [self selectedPaths] : @[ _path ];
+
+    [pb declareTypes:@[ NSStringPboardType ] owner:nil];
+    [pb setString:[paths componentsJoinedByString:@"\n"] forType:NSStringPboardType];
+}
+
+// right click: a sidebar place, the way up in the toolbar, the items under the pointer, or the folder itself
 - (NSMenu *)menuForEvent:(NSEvent *)event
 {
     NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
@@ -2026,14 +2162,22 @@ static NSMenuItem *contextItem(NSMenu *menu, NSString *title, SEL action, id tar
 
     if (place != nil) {
         contextItem(menu, NSLocalizedString(@"Open", @""), @selector(goToPlace:), self, place[1]);
+        contextItem(menu, NSLocalizedString(@"Open in New Window", @""), @selector(openInNewWindow:), self, place[1]);
         if ([place count] > 2) {
             [menu addItem:[NSMenuItem separatorItem]];
             contextItem(menu, [NSString stringWithFormat:NSLocalizedString(@"Eject “%@”", @""), place[0]], @selector(eject:), self, place[1]);
         }
         return menu;
     }
-    if (!NSPointInRect(p, [self gridRect]))
-        return nil;
+    if (p.y < TB_H && p.x >= [self mainX]) {
+        for (NSArray *step in [[self pathSteps] reverseObjectEnumerator])
+            contextItem(menu, step[0], @selector(goToPlace:), self, step[1]);
+        return menu;
+    }
+    if (!NSPointInRect(p, [self gridRect])) {
+        [self addViewItems:menu];
+        return menu;
+    }
     i = [self itemAtPoint:p];
     // the click picks the item under it unless it is already part of the selection
     if (i >= 0 && ![_selection containsIndex:i]) {
@@ -2045,6 +2189,7 @@ static NSMenuItem *contextItem(NSMenu *menu, NSString *title, SEL action, id tar
     [self display];
     if (i >= 0) {
         contextItem(menu, NSLocalizedString(@"Open", @""), @selector(openSelection:), self, nil);
+        contextItem(menu, NSLocalizedString(@"Open in New Window", @""), @selector(openInNewWindow:), self, nil);
         [menu addItem:[NSMenuItem separatorItem]];
         contextItem(menu, [self inTrash] ? NSLocalizedString(@"Delete Immediately…", @"") : NSLocalizedString(@"Move to Trash", @""),
                     [self inTrash] ? @selector(deleteImmediately:) : @selector(moveToTrash:), self, nil);
@@ -2057,6 +2202,7 @@ static NSMenuItem *contextItem(NSMenu *menu, NSString *title, SEL action, id tar
         contextItem(menu, NSLocalizedString(@"Make Alias", @""), @selector(makeAlias:), self, nil);
         [menu addItem:[NSMenuItem separatorItem]];
         contextItem(menu, NSLocalizedString(@"Copy", @""), @selector(copy:), self, nil);
+        contextItem(menu, NSLocalizedString(@"Copy Path", @""), @selector(copyPath:), self, nil);
         if ([[self ejectTargets:nil] count] > 0) {
             [menu addItem:[NSMenuItem separatorItem]];
             contextItem(menu, NSLocalizedString(@"Eject", @""), @selector(eject:), self, nil);
@@ -2067,6 +2213,9 @@ static NSMenuItem *contextItem(NSMenu *menu, NSString *title, SEL action, id tar
         contextItem(menu, NSLocalizedString(@"Get Info", @""), @selector(getInfo:), self, nil);
         [menu addItem:[NSMenuItem separatorItem]];
         contextItem(menu, NSLocalizedString(@"Paste", @""), @selector(paste:), self, nil);
+        contextItem(menu, NSLocalizedString(@"Copy Path", @""), @selector(copyPath:), self, nil);
+        [menu addItem:[NSMenuItem separatorItem]];
+        [self addViewItems:menu];
         if ([self volumeForPath:_path] != nil) {
             [menu addItem:[NSMenuItem separatorItem]];
             contextItem(menu, [NSString stringWithFormat:NSLocalizedString(@"Eject “%@”", @""), [[self volumeForPath:_path] lastPathComponent]],
@@ -2103,6 +2252,21 @@ static NSMenuItem *contextItem(NSMenu *menu, NSString *title, SEL action, id tar
         return [[self pasteboardPaths] count] > 0;
     if (action == @selector(eject:))
         return [[self ejectTargets:item] count] > 0;
+    if (action == @selector(openInNewWindow:) && [item representedObject] == nil) {
+        for (FinderEntry *e in [_entries objectsAtIndexes:_selection]) {
+            if (e->kind == KindFolder)
+                return YES;
+        }
+        return NO;
+    }
+    if (action == @selector(changeView:))
+        [item setState:[[item representedObject] boolValue] == options.list ? NSOnState : NSOffState];
+    if (action == @selector(sortBy:))
+        [item setState:[[item representedObject] isEqual:[self sortKey]] ? NSOnState : NSOffState];
+    if (action == @selector(changeIconSize:))
+        [item setState:[[item representedObject] doubleValue] == iconSize([self iconSizeKey]) ? NSOnState : NSOffState];
+    if (action == @selector(toggleOption:))
+        [item setState:FinderOption([item representedObject]) ? NSOnState : NSOffState];
     if (action == @selector(toggleSidebar:))
         [item setTitle:_sidebarHidden ? NSLocalizedString(@"Show Sidebar", @"") : NSLocalizedString(@"Hide Sidebar", @"")];
     return YES;
@@ -2112,38 +2276,12 @@ static NSMenuItem *contextItem(NSMenu *menu, NSString *title, SEL action, id tar
 
 // ---- the desktop ----
 
-// macOS's desktop: 64 pt icons in a 100 by 104 grid, filled from the top right corner downwards
-#define DESK_ICON 64
-#define DESK_CELL_W 100
-#define DESK_CELL_H 104
+// macOS's desktop: 64 pt icons in a 100 by 104 grid unless another size is chosen, filled from the top right corner downwards
+#define DESK_ICON (options.desktopIcon)
+#define DESK_CELL_W (DESK_ICON + 36)
+#define DESK_CELL_H (DESK_ICON + 40)
 #define DESK_MARGIN 10
-#define DESK_LABEL_W 92
-
-static CFStringRef const FinderDomain = CFSTR("org.puredarwin.Finder");
-
-id FinderPref(NSString *key)
-{
-    CFPreferencesAppSynchronize(FinderDomain);
-    return [(id)CFPreferencesCopyAppValue((CFStringRef)key, FinderDomain) autorelease];
-}
-
-void FinderSetPref(NSString *key, id value)
-{
-    CFPreferencesSetAppValue((CFStringRef)key, (CFPropertyListRef)value, FinderDomain);
-    CFPreferencesAppSynchronize(FinderDomain);
-}
-
-static BOOL finderBool(NSString *key, BOOL fallback)
-{
-    id v = FinderPref(key);
-
-    return [v respondsToSelector:@selector(boolValue)] ? [v boolValue] : fallback;
-}
-
-BOOL FinderShowsHidden(void)
-{
-    return finderBool(@"ShowHiddenFiles", NO);
-}
+#define DESK_LABEL_W (DESK_CELL_W - 8)
 
 // the Finder setting that decides whether a disk shows on the desktop
 static NSString *volumeSetting(NSString *path)
@@ -2163,12 +2301,9 @@ static NSString *volumeSetting(NSString *path)
     return @"ShowExternalHardDrivesOnDesktop";
 }
 
-// macOS's defaults: external disks and removable media on, the startup disk and servers off
 static BOOL volumeShown(NSString *path)
 {
-    NSString *key = [path isEqualToString:@"/"] ? @"ShowHardDrivesOnDesktop" : volumeSetting(path);
-
-    return finderBool(key, [key isEqualToString:@"ShowExternalHardDrivesOnDesktop"] || [key isEqualToString:@"ShowRemovableMediaOnDesktop"]);
+    return FinderOption([path isEqualToString:@"/"] ? @"ShowHardDrivesOnDesktop" : volumeSetting(path));
 }
 
 static NSString *entryKey(FinderEntry *e)
@@ -2201,7 +2336,8 @@ static NSString *entryKey(FinderEntry *e)
 - (void)reloadSelecting:(NSArray *)paths;
 - (void)finishRename:(NSString *)path to:(NSString *)wanted;
 - (NSArray *)ejectTargets:(id)sender;
-- (NSArray *)copyPaths:(NSArray *)paths into:(NSString *)folder suffix:(NSString *)suffix move:(BOOL)move;
+- (void)transferPaths:(NSArray *)paths into:(NSString *)folder suffix:(NSString *)suffix move:(BOOL)move;
+- (void)drawIcon:(FinderEntry *)e in:(NSRect)r;
 - (NSArray *)makeAliases:(NSArray *)paths into:(NSString *)folder;
 - (void)drawDocument:(NSRect)r extension:(NSString *)ext;
 @end
@@ -2255,7 +2391,8 @@ static NSString *entryKey(FinderEntry *e)
         e->volume = YES;
         [all addObject:e];
     }
-    [all addObjectsFromArray:files ?: @[]];
+    if (FinderOption(@"ShowDesktopItems"))
+        [all addObjectsFromArray:files ?: @[]];
     return all;
 }
 
@@ -2307,29 +2444,9 @@ static NSString *entryKey(FinderEntry *e)
     return [sort isKindOfClass:[NSString class]] ? sort : @"None";
 }
 
-static NSComparisonResult compareEntries(FinderEntry *a, FinderEntry *b, NSString *sort)
+- (NSString *)iconSizeKey
 {
-    struct stat sa, sb;
-
-    if (a->volume != b->volume)
-        return a->volume ? NSOrderedAscending : NSOrderedDescending;
-    if (![sort isEqualToString:@"Name"] && !a->volume && stat([a->full fileSystemRepresentation], &sa) == 0 &&
-        stat([b->full fileSystemRepresentation], &sb) == 0) {
-        if ([sort isEqualToString:@"Kind"] && a->kind != b->kind)
-            return a->kind < b->kind ? NSOrderedAscending : NSOrderedDescending;
-        if ([sort isEqualToString:@"Kind"]) {
-            NSComparisonResult r = [[a->full pathExtension] caseInsensitiveCompare:[b->full pathExtension]];
-            if (r != NSOrderedSame)
-                return r;
-        }
-        if ([sort isEqualToString:@"DateModified"] && sa.st_mtime != sb.st_mtime)
-            return sa.st_mtime > sb.st_mtime ? NSOrderedAscending : NSOrderedDescending;
-        if ([sort isEqualToString:@"DateCreated"] && sa.st_birthtime != sb.st_birthtime)
-            return sa.st_birthtime > sb.st_birthtime ? NSOrderedAscending : NSOrderedDescending;
-        if ([sort isEqualToString:@"Size"] && sa.st_size != sb.st_size)
-            return sa.st_size > sb.st_size ? NSOrderedAscending : NSOrderedDescending;
-    }
-    return [a->name localizedStandardCompare:b->name];
+    return @"DesktopIconSize";
 }
 
 // saved spots first, then the free grid slots in order, disks before files. A sort order places everything
@@ -2499,12 +2616,7 @@ static id dockPref(CFStringRef key)
             [[NSColor colorWithCalibratedWhite:1 alpha:0.35] setStroke];
             [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(iconRect, -3.5, -3.5) xRadius:5 yRadius:5] stroke];
         }
-        if (e->kind == KindFile)
-            [self drawDocument:iconRect extension:[e->name pathExtension]];
-        else
-            [iconImage(e->icon, NO) drawInRect:iconRect fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil];
-        if (e->alias)
-            drawAliasBadge(iconRect, YES);
+        [self drawIcon:e in:iconRect];
 
         lines = [self labelLines:e->name attrs:attrs];
         pill = [self labelRectInCell:cell lines:lines attrs:attrs];
@@ -2687,7 +2799,7 @@ static id dockPref(CFStringRef key)
         if (op == NSDragOperationLink)
             [self reloadSelecting:[self makeAliases:paths into:_path]];
         else
-            [self reloadSelecting:[self copyPaths:paths into:_path suffix:NSLocalizedString(@"copy", @"") move:NO]];
+            [self transferPaths:paths into:_path suffix:NSLocalizedString(@"copy", @"") move:NO];
     });
     return YES;
 }
@@ -2712,7 +2824,7 @@ static id dockPref(CFStringRef key)
     for (NSUInteger i = 0; i < [_entries count]; i++) {
         NSString *key = entryKey([_entries objectAtIndex:i]);
 
-        if ([_slots objectForKey:key] != nil && [_positions objectForKey:key] == nil || (sorted && ![_moved containsObject:key]))
+        if (([_slots objectForKey:key] != nil && [_positions objectForKey:key] == nil) || (sorted && ![_moved containsObject:key]))
             [_positions setObject:NSStringFromPoint([[_slots objectForKey:key] pointValue]) forKey:key];
     }
     // names that left the Desktop folder are forgotten, disks are kept for when they come back
@@ -2805,11 +2917,11 @@ static id dockPref(CFStringRef key)
     NSString *desktop = _path;
 
     stat([desktop fileSystemRepresentation], &st);
-    return [NSString stringWithFormat:@"%ld.%ld %@ %d%d%d%d %@ %@", (long)st.st_mtimespec.tv_sec, (long)st.st_mtimespec.tv_nsec,
-            [currentVolumes() componentsJoinedByString:@":"],
-            finderBool(@"ShowHardDrivesOnDesktop", NO), finderBool(@"ShowExternalHardDrivesOnDesktop", YES),
-            finderBool(@"ShowRemovableMediaOnDesktop", YES), finderBool(@"ShowMountedServersOnDesktop", NO),
-            [self sortKey], [self pictureName]];
+    return [NSString stringWithFormat:@"%ld.%ld %@ %d%d%d%d%d %g %@ %@", (long)st.st_mtimespec.tv_sec, (long)st.st_mtimespec.tv_nsec,
+            [currentVolumes() componentsJoinedByString:@":"], FinderOption(@"ShowDesktopItems"),
+            FinderOption(@"ShowHardDrivesOnDesktop"), FinderOption(@"ShowExternalHardDrivesOnDesktop"),
+            FinderOption(@"ShowRemovableMediaOnDesktop"), FinderOption(@"ShowMountedServersOnDesktop"),
+            iconSize(@"DesktopIconSize"), [self sortKey], [self pictureName]];
 }
 
 - (void)refreshVolumes
@@ -2917,6 +3029,7 @@ static id dockPref(CFStringRef key)
         contextItem(menu, NSLocalizedString(@"Make Alias", @""), @selector(makeAlias:), self, nil);
         [menu addItem:[NSMenuItem separatorItem]];
         contextItem(menu, NSLocalizedString(@"Copy", @""), @selector(copy:), self, nil);
+        contextItem(menu, NSLocalizedString(@"Copy Path", @""), @selector(copyPath:), self, nil);
         if ([[self ejectTargets:nil] count] > 0) {
             [menu addItem:[NSMenuItem separatorItem]];
             contextItem(menu, [_selection count] == 1
@@ -2934,15 +3047,11 @@ static id dockPref(CFStringRef key)
     contextItem(menu, NSLocalizedString(@"Change Wallpaper...", @""), @selector(changeDesktopBackground:), self, nil);
     [menu addItem:[NSMenuItem separatorItem]];
     contextItem(menu, NSLocalizedString(@"Clean Up", @""), @selector(cleanUp:), self, nil);
-    NSMenu *sort = [[[NSMenu alloc] initWithTitle:@""] autorelease];
-    for (NSArray *choice in @[ @[ @"None", NSLocalizedString(@"None", @"") ], @[ @"Name", NSLocalizedString(@"Name", @"") ],
-                               @[ @"Kind", NSLocalizedString(@"Kind", @"") ], @[ @"DateModified", NSLocalizedString(@"Date Modified", @"") ],
-                               @[ @"DateCreated", NSLocalizedString(@"Date Created", @"") ], @[ @"Size", NSLocalizedString(@"Size", @"") ] ]) {
-        NSMenuItem *item = contextItem(sort, choice[1], @selector(sortBy:), self, choice[0]);
-
-        [item setState:[[self sortKey] isEqualToString:choice[0]] ? NSOnState : NSOffState];
-    }
-    [[menu addItemWithTitle:NSLocalizedString(@"Sort By", @"") action:NULL keyEquivalent:@""] setSubmenu:sort];
+    FinderAddViewMenus(menu, self, YES);
+    contextItem(menu, NSLocalizedString(@"Show Items on Desktop", @""), @selector(toggleOption:), self, @"ShowDesktopItems");
+    [menu addItem:[NSMenuItem separatorItem]];
+    contextItem(menu, NSLocalizedString(@"Empty Trash…", @""), @selector(emptyTrash:), nil, nil);
+    contextItem(menu, NSLocalizedString(@"Finder Settings…", @""), @selector(showSettings:), nil, nil);
     return menu;
 }
 
@@ -2953,14 +3062,10 @@ static id dockPref(CFStringRef key)
     if (action == @selector(renameSelection:) || action == @selector(duplicate:))
         return [_selection count] > 0 && ![self selectionHasVolume] && (action != @selector(renameSelection:) || [_selection count] == 1);
     if (action == @selector(goBack:) || action == @selector(goForward:) || action == @selector(goEnclosingFolder:) ||
-        action == @selector(putBack:) || action == @selector(toggleSidebar:))
+        action == @selector(putBack:) || action == @selector(toggleSidebar:) || action == @selector(changeView:))
         return NO;
     if (action == @selector(cleanUp:) || action == @selector(changeDesktopBackground:))
         return YES;
-    if (action == @selector(sortBy:)) {
-        [item setState:[[self sortKey] isEqualToString:[item representedObject]] ? NSOnState : NSOffState];
-        return YES;
-    }
     return [super validateMenuItem:item];
 }
 

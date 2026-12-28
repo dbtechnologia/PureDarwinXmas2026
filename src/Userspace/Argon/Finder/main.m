@@ -8,6 +8,7 @@
 
 #import <AppKit/AppKit.h>
 #import "FinderView.h"
+#import "FinderJobs.h"
 #include <execinfo.h>
 #include <signal.h>
 #include <stdlib.h>
@@ -72,7 +73,7 @@ static void addDisabled(NSMenu *menu, NSString *title, NSString *key, NSUInteger
     NSUInteger cmd = NSCommandKeyMask, shift = NSCommandKeyMask | NSShiftKeyMask;
 
     NSMenu *app = addMenu(mainMenu, NSLocalizedString(@"Finder", @""));
-    addDisabled(app, NSLocalizedString(@"About Finder", @""), @"", 0);
+    addItem(app, NSLocalizedString(@"About Finder", @""), @selector(orderFrontStandardAboutPanel:), @"", 0);
     [app addItem:[NSMenuItem separatorItem]];
     [addItem(app, NSLocalizedString(@"Settings…", @""), @selector(showSettings:), @",", 0) setTarget:self];
     [app addItem:[NSMenuItem separatorItem]];
@@ -107,11 +108,14 @@ static void addDisabled(NSMenu *menu, NSString *title, NSString *key, NSUInteger
     addItem(edit, NSLocalizedString(@"Select All", @""), @selector(selectAll:), @"a", 0);
 
     NSMenu *view = addMenu(mainMenu, NSLocalizedString(@"View", @""));
-    [addItem(view, NSLocalizedString(@"as Icons", @""), NULL, @"1", 0) setState:NSOnState];
-    addDisabled(view, NSLocalizedString(@"as List", @""), @"2", 0);
+    [addItem(view, NSLocalizedString(@"as Icons", @""), @selector(changeView:), @"1", 0) setRepresentedObject:@NO];
+    [addItem(view, NSLocalizedString(@"as List", @""), @selector(changeView:), @"2", 0) setRepresentedObject:@YES];
+    FinderAddViewMenus(view, nil, NO);
     [view addItem:[NSMenuItem separatorItem]];
     addItem(view, NSLocalizedString(@"Hide Sidebar", @""), @selector(toggleSidebar:), @"s", cmd | NSControlKeyMask);
-    [addItem(view, NSLocalizedString(@"Show Hidden Files", @""), @selector(toggleHiddenFiles:), @".", shift) setTarget:self];
+    [addItem(view, NSLocalizedString(@"Show Path Bar", @""), @selector(toggleOption:), @"p", cmd | NSAlternateKeyMask) setRepresentedObject:@"ShowPathBar"];
+    [addItem(view, NSLocalizedString(@"Show Status Bar", @""), @selector(toggleOption:), @"/", 0) setRepresentedObject:@"ShowStatusBar"];
+    [addItem(view, NSLocalizedString(@"Show Hidden Files", @""), @selector(toggleOption:), @".", shift) setRepresentedObject:@"ShowHiddenFiles"];
 
     NSMenu *go = addMenu(mainMenu, NSLocalizedString(@"Go", @""));
     addItem(go, NSLocalizedString(@"Back", @""), @selector(goBack:), @"[", 0);
@@ -217,68 +221,166 @@ static void addDisabled(NSMenu *menu, NSString *title, NSString *key, NSUInteger
     [_desktop orderFront:nil];
 }
 
+// ---- Finder Settings: the preference each control writes rides along in its alternate title ----
+
+// key, then its choices as value and title, the first is the default
+- (NSArray *)settingChoices
+{
+    NSArray *sizes = @[ @[ @64, NSLocalizedString(@"Medium", @"") ], @[ @48, NSLocalizedString(@"Small", @"") ],
+                        @[ @96, NSLocalizedString(@"Large", @"") ], @[ @128, NSLocalizedString(@"Extra Large", @"") ] ];
+
+    return @[
+        @[ @"NewWindowTarget", NSLocalizedString(@"New windows show:", @""),
+           @[ @[ @"Home", NSLocalizedString(@"Home", @"") ], @[ @"Desktop", NSLocalizedString(@"Desktop", @"") ],
+              @[ @"Documents", NSLocalizedString(@"Documents", @"") ], @[ @"Downloads", NSLocalizedString(@"Downloads", @"") ],
+              @[ @"Applications", NSLocalizedString(@"Applications", @"") ], @[ @"Computer", NSLocalizedString(@"Computer", @"") ] ] ],
+        @[ @"IconSize", NSLocalizedString(@"Icon size in windows:", @""), sizes ],
+        @[ @"DesktopIconSize", NSLocalizedString(@"Icon size on the desktop:", @""), sizes ],
+    ];
+}
+
+- (NSArray *)settingNamed:(NSString *)key
+{
+    for (NSArray *setting in [self settingChoices]) {
+        if ([setting[0] isEqualToString:key])
+            return setting;
+    }
+    return nil;
+}
+
+- (void)refreshSettings
+{
+    for (NSButton *control in [[_settings contentView] subviews]) {
+        NSString *key = [control isKindOfClass:[NSButton class]] ? [control alternateTitle] : nil;
+        NSArray *setting = [self settingNamed:key];
+        id value;
+
+        if (key == nil)
+            continue;
+        if (setting == nil) {
+            [control setState:FinderOption(key) ? NSOnState : NSOffState];
+            continue;
+        }
+        value = FinderPref(key);
+        [control setTitle:setting[2][0][1]];
+        for (NSArray *choice in setting[2]) {
+            if ([choice[0] isEqual:value])
+                [control setTitle:choice[1]];
+        }
+    }
+}
+
 - (void)toggleSetting:(NSButton *)sender
 {
     FinderSetPref([sender alternateTitle], @([sender state] == NSOnState));
-    [(FinderView *)[_desktop contentView] reload];
+    FinderReloadAll();
 }
 
-// Finder Settings: which items show on the desktop, as macOS's General tab
-- (IBAction)showSettings:(id)sender
+- (void)chooseSetting:(NSButton *)sender
 {
-    NSArray *rows = @[
-        @[ NSLocalizedString(@"Hard disks", @""), @"ShowHardDrivesOnDesktop", @NO ],
-        @[ NSLocalizedString(@"External disks", @""), @"ShowExternalHardDrivesOnDesktop", @YES ],
-        @[ NSLocalizedString(@"Removable media", @""), @"ShowRemovableMediaOnDesktop", @YES ],
-        @[ NSLocalizedString(@"Connected servers", @""), @"ShowMountedServersOnDesktop", @NO ],
+    NSArray *setting = [self settingNamed:[sender alternateTitle]];
+    NSMenu *menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+
+    for (NSArray *choice in setting[2]) {
+        NSMenuItem *item = addItem(menu, choice[1], @selector(choseSetting:), @"", 0);
+
+        [item setTarget:self];
+        [item setRepresentedObject:@[ setting[0], choice[0] ]];
+        [item setState:[[sender title] isEqualToString:choice[1]] ? NSOnState : NSOffState];
+    }
+    [NSMenu popUpContextMenu:menu withEvent:[NSApp currentEvent] forView:sender];
+}
+
+- (void)choseSetting:(NSMenuItem *)item
+{
+    FinderSetPref([item representedObject][0], [item representedObject][1]);
+    FinderReloadAll();
+    [self refreshSettings];
+}
+
+- (void)buildSettings
+{
+    // a heading, then its switches
+    NSArray *groups = @[
+        @[ NSLocalizedString(@"Show these items on the desktop:", @""),
+           @[ @"ShowDesktopItems", NSLocalizedString(@"Files and folders", @"") ],
+           @[ @"ShowHardDrivesOnDesktop", NSLocalizedString(@"Hard disks", @"") ],
+           @[ @"ShowExternalHardDrivesOnDesktop", NSLocalizedString(@"External disks", @"") ],
+           @[ @"ShowRemovableMediaOnDesktop", NSLocalizedString(@"Removable media", @"") ],
+           @[ @"ShowMountedServersOnDesktop", NSLocalizedString(@"Connected servers", @"") ] ],
+        @[ NSLocalizedString(@"In windows:", @""),
+           @[ @"FoldersFirst", NSLocalizedString(@"Keep folders on top", @"") ],
+           @[ @"ShowExtensions", NSLocalizedString(@"Show filename extensions", @"") ],
+           @[ @"ShowHiddenFiles", NSLocalizedString(@"Show hidden files", @"") ],
+           @[ @"ShowPathBar", NSLocalizedString(@"Show path bar", @"") ],
+           @[ @"ShowStatusBar", NSLocalizedString(@"Show status bar", @"") ] ],
+        @[ NSLocalizedString(@"Trash:", @""),
+           @[ @"WarnOnEmptyTrash", NSLocalizedString(@"Ask before emptying the Trash", @"") ] ],
     ];
-    CGFloat y;
+    const CGFloat W = 400, H = 520;
+    NSRect screen = [[NSScreen mainScreen] visibleFrame];
+    NSView *content;
+    CGFloat y = H - 40;
 
-    if (_settings == nil) {
-        NSRect screen = [[NSScreen mainScreen] visibleFrame];
-        NSTextField *title;
+    _settings = [[NSPanel alloc] initWithContentRect:NSMakeRect(floor(NSMidX(screen) - W / 2), floor(NSMidY(screen) - H / 2), W, H)
+                                           styleMask:NSTitledWindowMask | NSClosableWindowMask | NSMiniaturizableWindowMask
+                                             backing:NSBackingStoreBuffered defer:NO];
+    [_settings setTitle:NSLocalizedString(@"Finder Settings", @"")];
+    [_settings setReleasedWhenClosed:NO];
+    content = [_settings contentView];
+    for (NSArray *setting in [self settingChoices]) {
+        NSButton *button = [[[NSButton alloc] initWithFrame:NSMakeRect(214, y - 4, 160, 26)] autorelease];
 
-        _settings = [[NSPanel alloc] initWithContentRect:NSMakeRect(floor(NSMidX(screen) - 170), floor(NSMaxY(screen) - 260), 340, 180)
-                                               styleMask:NSTitledWindowMask | NSClosableWindowMask backing:NSBackingStoreBuffered defer:NO];
-        [_settings setTitle:NSLocalizedString(@"Finder Settings", @"")];
-        [_settings setReleasedWhenClosed:NO];
-        title = [[[NSTextField alloc] initWithFrame:NSMakeRect(24, 136, 300, 20)] autorelease];
-        [title setStringValue:NSLocalizedString(@"Show these items on the desktop:", @"")];
-        [title setBezeled:NO];
-        [title setDrawsBackground:NO];
-        [title setEditable:NO];
-        [title setSelectable:NO];
-        [[_settings contentView] addSubview:title];
-        y = 108;
-        for (NSArray *row in rows) {
-            NSButton *box = [[[NSButton alloc] initWithFrame:NSMakeRect(40, y, 280, 22)] autorelease];
+        [content addSubview:FinderLabel(setting[1], [NSFont systemFontOfSize:13], NSMakeRect(24, y, 186, 20))];
+        [button setBezelStyle:NSRoundedBezelStyle];
+        [button setAlternateTitle:setting[0]];
+        [button setTarget:self];
+        [button setAction:@selector(chooseSetting:)];
+        [content addSubview:button];
+        y -= 32;
+    }
+    y -= 6;
+    for (NSArray *group in groups) {
+        [content addSubview:FinderLabel(group[0], [NSFont boldSystemFontOfSize:13], NSMakeRect(24, y, W - 48, 20))];
+        y -= 26;
+        for (NSArray *row in [group subarrayWithRange:NSMakeRange(1, [group count] - 1)]) {
+            NSButton *box = [[[NSButton alloc] initWithFrame:NSMakeRect(40, y, W - 64, 22)] autorelease];
 
             [box setButtonType:NSSwitchButton];
-            [box setTitle:row[0]];
-            // the preference the box writes rides along in its alternate title
-            [box setAlternateTitle:row[1]];
+            [box setTitle:row[1]];
+            [box setAlternateTitle:row[0]];
             [box setTarget:self];
             [box setAction:@selector(toggleSetting:)];
-            [[_settings contentView] addSubview:box];
+            [content addSubview:box];
             y -= 26;
         }
+        y -= 6;
     }
-    for (NSButton *box in [[_settings contentView] subviews]) {
-        if (![box isKindOfClass:[NSButton class]])
-            continue;
-        for (NSArray *row in rows) {
-            if ([[box alternateTitle] isEqualToString:row[1]]) {
-                id v = FinderPref(row[1]);
-                [box setState:[v respondsToSelector:@selector(boolValue)] ? [v boolValue] : [row[2] boolValue]];
-            }
-        }
-    }
+}
+
+- (IBAction)showSettings:(id)sender
+{
+    if (_settings == nil)
+        [self buildSettings];
+    [self refreshSettings];
+    [NSApp activateIgnoringOtherApps:YES];
     [_settings makeKeyAndOrderFront:nil];
 }
 
 - (IBAction)newWindow:(id)sender
 {
-    [self openWindowAtPath:NSHomeDirectory()];
+    NSString *target = FinderPref(@"NewWindowTarget"), *path = NSHomeDirectory();
+    BOOL dir = NO;
+
+    if ([target isEqual:@"Computer"])
+        path = @"/";
+    else if ([target isEqual:@"Applications"])
+        path = @"/Applications";
+    else if ([target isKindOfClass:[NSString class]] && ![target isEqualToString:@"Home"])
+        path = [path stringByAppendingPathComponent:target];
+    if (![[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&dir] || !dir)
+        path = NSHomeDirectory();
+    [self openWindowAtPath:path];
 }
 
 - (void)finderView:(FinderView *)view didChangePath:(NSString *)path
@@ -328,47 +430,39 @@ static void addDisabled(NSMenu *menu, NSString *title, NSString *key, NSUInteger
     }
     for (NSString *name in [fm contentsOfDirectoryAtPath:trash error:NULL]) {
         if (![name isEqualToString:@".PutBack.plist"])
-            [items addObject:name];
+            [items addObject:[trash stringByAppendingPathComponent:name]];
     }
     if ([items count] == 0)
         return;
+    void (^empty)(NSInteger) = ^(NSInteger code) {
+        if (code != NSAlertFirstButtonReturn)
+            return;
+        [FinderJob remove:items window:[_windows lastObject] done:^(NSArray *gone, NSString *failed, NSError *error) {
+            if ([gone count] == [items count])
+                [fm removeItemAtPath:[trash stringByAppendingPathComponent:@".PutBack.plist"] error:NULL];
+            FinderReloadAll();
+            if (failed != nil)
+                FinderShowError([_windows lastObject], [NSString stringWithFormat:NSLocalizedString(@"“%@” couldn’t be deleted.", @""),
+                                                        [failed lastPathComponent]], error);
+        }];
+    };
+    if (!FinderOption(@"WarnOnEmptyTrash")) {
+        empty(NSAlertFirstButtonReturn);
+        return;
+    }
     alert = [[[NSAlert alloc] init] autorelease];
     [alert setAlertStyle:NSWarningAlertStyle];
     [alert setMessageText:NSLocalizedString(@"Are you sure you want to permanently erase the items in the Trash?", @"")];
     [alert setInformativeText:NSLocalizedString(@"You can’t undo this action.", @"")];
     [alert addButtonWithTitle:NSLocalizedString(@"Empty Trash", @"")];
     [alert addButtonWithTitle:NSLocalizedString(@"Cancel", @"")];
-    // a sheet needs a window, so a Finder with none opens one first
-    if ([_windows count] == 0)
-        [self newWindow:nil];
-    FinderRunSheet(alert, [_windows lastObject], ^(NSInteger code) {
-        if (code != NSAlertFirstButtonReturn)
-            return;
-        for (NSString *name in items) {
-            NSError *error = nil;
-
-            if (![fm removeItemAtPath:[trash stringByAppendingPathComponent:name] error:&error]) {
-                NSString *message = [NSString stringWithFormat:NSLocalizedString(@"“%@” couldn’t be deleted.", @""), name];
-                [error retain];
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    FinderShowError([_windows lastObject], message, error);
-                    [error release];
-                });
-                break;
-            }
-        }
-        [fm removeItemAtPath:[trash stringByAppendingPathComponent:@".PutBack.plist"] error:NULL];
-        for (NSWindow *window in _windows)
-            [(FinderView *)[window contentView] reload];
-    });
+    FinderRunSheet(alert, [_windows lastObject], empty);
 }
 
 - (BOOL)validateMenuItem:(NSMenuItem *)item
 {
     if ([item action] == @selector(emptyTrash:))
         return [[[NSFileManager defaultManager] contentsOfDirectoryAtPath:FinderTrashPath() error:NULL] count] > 0;
-    if ([item action] == @selector(toggleHiddenFiles:))
-        [item setTitle:FinderShowsHidden() ? NSLocalizedString(@"Hide Hidden Files", @"") : NSLocalizedString(@"Show Hidden Files", @"")];
     return YES;
 }
 
@@ -386,17 +480,24 @@ static void addDisabled(NSMenu *menu, NSString *title, NSString *key, NSUInteger
         [(FinderView *)[[_windows lastObject] contentView] reloadSelecting:@[ select ]];
 }
 
-- (IBAction)toggleHiddenFiles:(id)sender
+// what another app opens or reveals with Finder while it runs, at launch the arguments name it
+- (BOOL)application:(NSApplication *)app openFile:(NSString *)path
 {
-    FinderSetPref(@"ShowHiddenFiles", [NSNumber numberWithBool:!FinderShowsHidden()]);
-    [self reloadRequested:nil];
+    BOOL dir = NO;
+
+    if (_windows == nil || ![[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&dir])
+        return NO;
+    // an app is a file to whoever looks at it
+    dir = dir && ![[path pathExtension] isEqualToString:@"app"];
+    [self openWindowAtPath:dir ? path : [path stringByDeletingLastPathComponent]];
+    if (!dir)
+        [(FinderView *)[[_windows lastObject] contentView] reloadSelecting:@[ path ]];
+    return YES;
 }
 
 - (void)reloadRequested:(NSNotification *)note
 {
-    for (NSWindow *window in _windows)
-        [(FinderView *)[window contentView] reload];
-    [(FinderView *)[_desktop contentView] reload];
+    FinderReloadAll();
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)note

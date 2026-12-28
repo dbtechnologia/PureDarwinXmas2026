@@ -262,6 +262,12 @@ pdai_copy(pdai_session *s, const char *src, const char *dest)
 	return send_op(s, 'C', real, to, NULL, NULL);
 }
 
+void
+pdai_cancel(pdai_session *s)
+{
+	(void)!write(s->in, "X", 2);
+}
+
 int
 pdai_remove(pdai_session *s, const char *path)
 {

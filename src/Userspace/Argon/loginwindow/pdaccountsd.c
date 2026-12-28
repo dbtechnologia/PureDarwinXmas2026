@@ -53,8 +53,18 @@ is_admin(const char *name)
 	return name[0] != '\0' && pda_group_has_member("admin", name);
 }
 
+// whether the program that asked closed its end, which is how it cancels
 static int
-password_ok(const char *name, const char *password)
+cancelled(const request *r)
+{
+	char c;
+
+	return recv(r->fd, &c, 1, MSG_PEEK | MSG_DONTWAIT) == 0;
+}
+
+// every change is behind this, so one that was cancelled while its password was checked never starts
+static int
+password_ok(request *r, const char *name, const char *password)
 {
 	CFMutableDictionaryRef rec = name ? pda_copy_user(name) : NULL;
 	int ok = rec != NULL && password != NULL && pda_check_password(rec, password);
@@ -63,7 +73,7 @@ password_ok(const char *name, const char *password)
 		CFRelease(rec);
 	if (!ok)
 		sleep(2);
-	return ok;
+	return ok && !cancelled(r);
 }
 
 // root, or an administrator's name and password sent along with the request
@@ -76,7 +86,7 @@ authorized(request *r)
 		return 1;
 	if (user == NULL || password == NULL)
 		return 0;
-	return is_admin(user) && password_ok(user, password);
+	return is_admin(user) && password_ok(r, user, password);
 }
 
 static int
@@ -165,7 +175,7 @@ op_verify_password(request *r)
 
 	if (r->uid != 0 && (fp == NULL || r->uid != fp->pw_uid))
 		return fail(r, "Only the fingerprint service may check a password.");
-	if (user == NULL || !password_ok(user, password))
+	if (user == NULL || !password_ok(r, user, password))
 		return fail(r, "The password is incorrect.");
 	reply(r, 1, NULL);
 	return 0;
@@ -184,7 +194,7 @@ op_passwd(request *r)
 		return fail(r, "The new password is too short.");
 	// a person changing their own needs the old one, anyone else needs an administrator
 	if (own && old != NULL) {
-		if (!password_ok(user, old))
+		if (!password_ok(r, user, old))
 			return fail(r, "The old password is incorrect.");
 	} else if (!authorized(r)) {
 		return fail(r, "The administrator name or password is incorrect.");

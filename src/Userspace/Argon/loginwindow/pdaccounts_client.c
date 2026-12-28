@@ -4,6 +4,7 @@
 #include "pdaccounts_client.h"
 
 #include <errno.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -150,8 +151,11 @@ pdac_get(const pdac_message *m, const char *key)
 	return v != NULL && strlen(v) == len ? v : NULL;
 }
 
-int
-pdac_request(const pdac_item *items, int count, pdac_message *reply)
+static pthread_mutex_t call_lock = PTHREAD_MUTEX_INITIALIZER;
+static int call_fd = -1;
+
+static int
+request_on(const pdac_item *items, int count, pdac_message *reply, int cancellable)
 {
 	struct sockaddr_un sun = { .sun_family = AF_UNIX };
 	int fd, ret = -1;
@@ -159,10 +163,34 @@ pdac_request(const pdac_item *items, int count, pdac_message *reply)
 	strlcpy(sun.sun_path, PDAC_SOCKET, sizeof(sun.sun_path));
 	if ((fd = socket(AF_UNIX, SOCK_STREAM, 0)) < 0)
 		return -1;
+	if (cancellable) {
+		pthread_mutex_lock(&call_lock);
+		call_fd = fd;
+		pthread_mutex_unlock(&call_lock);
+	}
 	if (connect(fd, (struct sockaddr *)&sun, sizeof(sun)) == 0 && pdac_write(fd, items, count) == 0 && pdac_read(fd, reply) == 0)
 		ret = 0;
+	pthread_mutex_lock(&call_lock);
+	if (call_fd == fd)
+		call_fd = -1;
 	close(fd);
+	pthread_mutex_unlock(&call_lock);
 	return ret;
+}
+
+int
+pdac_request(const pdac_item *items, int count, pdac_message *reply)
+{
+	return request_on(items, count, reply, 0);
+}
+
+void
+pdac_cancel(void)
+{
+	pthread_mutex_lock(&call_lock);
+	if (call_fd >= 0)
+		shutdown(call_fd, SHUT_RDWR);
+	pthread_mutex_unlock(&call_lock);
 }
 
 int
@@ -172,7 +200,7 @@ pdac_call(const pdac_item *items, int count, char *message, size_t len)
 	const char *status, *text;
 	int ok;
 
-	if (pdac_request(items, count, &reply) != 0) {
+	if (request_on(items, count, &reply, 1) != 0) {
 		snprintf(message, len, "The account service is not running.");
 		return -1;
 	}

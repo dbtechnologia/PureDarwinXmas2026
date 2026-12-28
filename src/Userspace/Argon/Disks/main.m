@@ -606,6 +606,11 @@ static int run(NSArray *args)
         [[self window] performWindowDragWithEvent:event];
         return;
     }
+    [self selectRowAt:p];
+}
+
+- (void)selectRowAt:(NSPoint)p
+{
     for (NSArray *r in p.x < SIDE_W ? _rows : _partRows) {
         if (NSPointInRect(p, [r[0] rectValue])) {
             _selected = r[1];
@@ -613,6 +618,29 @@ static int run(NSArray *args)
             return;
         }
     }
+}
+
+- (NSMenu *)menuForEvent:(NSEvent *)event
+{
+    NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
+    NSMenu *menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+
+    if (p.y < PD_TOOLBAR_H)
+        return nil;
+    [self selectRowAt:p];
+    PDAddItem(menu, NSLocalizedString(@"Open", @""), @selector(openVolume:), @"", 0);
+    PDAddItem(menu, NSLocalizedString(@"Mount", @""), @selector(mountVolume:), @"", 0);
+    PDAddItem(menu, NSLocalizedString(@"Unmount", @""), @selector(unmountVolume:), @"", 0);
+    [menu addItem:[NSMenuItem separatorItem]];
+    PDAddItem(menu, NSLocalizedString(@"Get Info", @""), @selector(showInfo:), @"", 0);
+    PDOwnItems(menu, self);
+    return menu;
+}
+
+- (IBAction)openVolume:(id)sender
+{
+    if ([_selected isKindOfClass:[Volume class]] && ((Volume *)_selected)->mount != nil)
+        [[NSWorkspace sharedWorkspace] openFile:((Volume *)_selected)->mount];
 }
 
 - (void)failed:(NSString *)what
@@ -690,6 +718,8 @@ static int run(NSArray *args)
 {
     Volume *v = [_selected isKindOfClass:[Volume class]] ? _selected : nil;
 
+    if ([item action] == @selector(openVolume:))
+        return v != nil && v->mount != nil;
     if ([item action] == @selector(mountVolume:))
         return v != nil && v->mount == nil;
     if ([item action] == @selector(unmountVolume:))

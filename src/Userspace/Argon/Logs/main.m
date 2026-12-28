@@ -44,6 +44,11 @@ enum { LevelInfo, LevelWarn, LevelError };
 
 @end
 
+static NSString *lineText(LogLine *l)
+{
+    return [NSString stringWithFormat:@"%@ %@: %@", l->time ?: @"", l->proc ?: @"", l->msg ?: @""];
+}
+
 // a source the sidebar lists: a file followed from where it was last read, or the kernel buffer
 @interface LogSource : NSObject {
 @public
@@ -643,6 +648,57 @@ static int levelOf(NSString *msg)
     // scrolled back to the end it follows again
     _follow = _scroll >= max - 1;
     [self setNeedsDisplay:YES];
+}
+
+- (NSMenu *)menuForEvent:(NSEvent *)event
+{
+    NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
+    NSRect t = [self tailRect];
+    NSInteger i = (NSInteger)floor((p.y - NSMinY(t) - 4 + _scroll) / LINE_H);
+    NSMenu *menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+
+    if (p.y < PD_TOOLBAR_H)
+        return nil;
+    if (NSPointInRect(p, t) && i >= 0 && i < (NSInteger)[_shown count]) {
+        // the line may be gone from the list by the time the item is picked
+        [PDAddItem(menu, NSLocalizedString(@"Copy Message", @""), @selector(copyMessage:), @"", 0)
+            setRepresentedObject:lineText(_shown[i])];
+    }
+    PDAddItem(menu, NSLocalizedString(@"Copy All Shown", @""), @selector(copyShown:), @"", 0);
+    [menu addItem:[NSMenuItem separatorItem]];
+    PDAddItem(menu, NSLocalizedString(@"Pause", @""), @selector(togglePause:), @"", 0);
+    PDAddItem(menu, NSLocalizedString(@"Clear", @""), @selector(clear:), @"", 0);
+    PDAddItem(menu, NSLocalizedString(@"Errors and Warnings Only", @""), @selector(toggleProblems:), @"", 0);
+    PDOwnItems(menu, self);
+    return menu;
+}
+
+- (void)copyText:(NSString *)text
+{
+    NSPasteboard *pb = [NSPasteboard generalPasteboard];
+
+    [pb declareTypes:@[ NSStringPboardType ] owner:nil];
+    [pb setString:text forType:NSStringPboardType];
+}
+
+- (void)copyMessage:(NSMenuItem *)sender
+{
+    [self copyText:[sender representedObject]];
+}
+
+- (void)copyShown:(id)sender
+{
+    NSMutableArray *lines = [NSMutableArray array];
+
+    for (LogLine *l in _shown)
+        [lines addObject:lineText(l)];
+    [self copyText:[lines componentsJoinedByString:@"\n"]];
+}
+
+// the Edit menu's Copy, for when the filter field does not have the keyboard
+- (void)copy:(id)sender
+{
+    [self copyShown:sender];
 }
 
 - (IBAction)togglePause:(id)sender
