@@ -4,3 +4,4 @@ files: sys/dev/mii/rgephy.c rgephyreg.h rlphy.c miidevs, unmodified
 miidevs.h generated from miidevs with sys/tools/miidevs2h.awk of the same tree:
   awk -f miidevs2h.awk miidevs
 the rest of mii (mii.c, mii_physubr.c, ukphy.c, miibus.c) is Haiku's, in haiku/freebsd_network
+atphy.c atphyreg.h brgphy.c brgphyreg.h are from freebsd-src e57ff4d1c4c497a3fff82ba2d1b1e1cb07f29d5c (main, 2026-12-27), unmodified

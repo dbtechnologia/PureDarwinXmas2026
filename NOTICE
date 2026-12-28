@@ -121,7 +121,12 @@ removed.
   contributors): the original base of AppKit, CoreGraphics, Onyx2D, CoreText
   and CoreData, which came into this tree through ravynOS. MIT.
 - FreeBSD: the LinuxKPI layer and other kernel code used by fbsdkpi, and libnv
-  under src/Libraries/XPC. BSD-2-Clause and BSD-3-Clause.
+  under src/Libraries/XPC. BSD-2-Clause and BSD-3-Clause. Also the Ethernet and
+  wireless drivers named PDFBSD after them, among them alc (PDFBSDalc), bge
+  (PDFBSDbge), ath with Qualcomm Atheros' ar9300 code (PDFBSDath, ISC), and
+  mt76 and ath10k (PDFBSDmt76, PDFBSDath10k, ISC and BSD-3-Clause-Clear), which
+  MediaTek, Felix Fietkau and Qualcomm Atheros wrote for Linux. Each kext
+  directory has its LICENSE.
 - OpenBSD (Damien Bergamini, Stefan Sperling, Kevin Lo, Reyk Floeter and the
   OpenBSD developers): the 802.11 stack in IO80211Family, and the wireless and
   Ethernet drivers the PureDarwin ports started from, rtwn (PDFBSDrtwn), run

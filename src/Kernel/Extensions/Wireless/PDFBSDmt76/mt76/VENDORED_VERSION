@@ -1,0 +1,5 @@
+freebsd-src e57ff4d1c4c497a3fff82ba2d1b1e1cb07f29d5c (main, 2026-12-27)
+https://github.com/freebsd/freebsd-src/tree/e57ff4d1c4c497a3fff82ba2d1b1e1cb07f29d5c/sys/contrib/dev/mediatek/mt76
+files: the headers, the core without usb, sdio, testmode, debugfs and tracing, and the pci parts of mt7921 (mt7920, mt7921,
+mt7922) and mt7925
+changed: mt76_tx_cb's field named jiffies is start_jiffies, in mt76.h and tx.c, jiffies is a macro here

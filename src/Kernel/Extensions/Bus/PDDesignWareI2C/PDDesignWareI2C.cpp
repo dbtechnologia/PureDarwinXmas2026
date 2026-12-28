@@ -36,6 +36,7 @@ enum {
     kEnableStatus   = 0x9c,
     kCompParam1     = 0xf4,
     kCompType       = 0xfc,
+    kIntelResets    = 0x204,        // LPSS private register, past the DesignWare block
 };
 
 // IC_CON
@@ -75,12 +76,27 @@ PDDesignWareI2C::start(IOService *provider)
     if (!PDI2CController::start(provider)) {
         return false;
     }
-    fMap = provider->mapDeviceMemoryWithIndex(0, kIOMapInhibitCache);
+    OSNumber *address = OSDynamicCast(OSNumber, provider->getProperty("pci-address"));
+    if (address != NULL) {
+        fPCI = findIntelFunction(address->unsigned32BitValue());
+        if (fPCI == NULL || !startIntelFunction(fPCI)) {
+            return false;
+        }
+        fMap = fPCI->mapDeviceMemoryWithRegister(kIOPCIConfigBaseAddress0, kIOMapInhibitCache);
+    } else {
+        fMap = provider->mapDeviceMemoryWithIndex(0, kIOMapInhibitCache);
+    }
     if (fMap == NULL) {
         IOLog("PDDesignWareI2C: %s has no register window\n", provider->getName());
         return false;
     }
     fRegs = (volatile UInt8 *)fMap->getVirtualAddress();
+    if (fPCI != NULL) {
+        wr(kIntelResets, 0);
+        IODelay(10);
+        wr(kIntelResets, 0x7);
+        IODelay(10);
+    }
 
     UInt32 type = rd(kCompType);
     if (type != kCompTypeValue) {
@@ -107,6 +123,9 @@ PDDesignWareI2C::start(IOService *provider)
     OSSafeReleaseNULL(it);
 
     setEnabled(false);
+    if (fPCI != NULL) {
+        setupIntelTiming(provider, hz);
+    }
     setupTiming(hz);
     wr(kIntrMask, 0);
     (void)rd(kClrIntr);
@@ -125,7 +144,108 @@ PDDesignWareI2C::free(void)
         setEnabled(false);
     }
     OSSafeReleaseNULL(fMap);
+    OSSafeReleaseNULL(fPCI);
     PDI2CController::free();
+}
+
+// the PCI function on bus 0 at an ACPI _ADR, retained. The PCI bus may still be coming up
+IOPCIDevice *
+PDDesignWareI2C::findIntelFunction(UInt32 address)
+{
+    UInt32 device = address >> 16, function = address & 0xffff;
+
+    for (int tries = 0; tries < 50; tries++) {
+        OSDictionary *match = serviceMatching("IOPCIDevice");
+        OSIterator *it = match != NULL ? getMatchingServices(match) : NULL;
+        IOPCIDevice *found = NULL;
+        OSObject *o;
+
+        while (it != NULL && found == NULL && (o = it->getNextObject()) != NULL) {
+            IOPCIDevice *pci = OSDynamicCast(IOPCIDevice, o);
+            if (pci != NULL && pci->getBusNumber() == 0 && pci->getDeviceNumber() == device
+                && pci->getFunctionNumber() == function) {
+                found = pci;
+                found->retain();
+            }
+        }
+        OSSafeReleaseNULL(it);
+        OSSafeReleaseNULL(match);
+        if (found != NULL) {
+            return found;
+        }
+        IOSleep(100);
+    }
+    IOLog("PDDesignWareI2C: no pci function at 0:%u.%u\n", device, function);
+    return NULL;
+}
+
+bool
+PDDesignWareI2C::startIntelFunction(IOPCIDevice *pci)
+{
+    UInt8 pm = 0;
+    UInt16 id = pci->configRead16(kIOPCIConfigDeviceID);
+
+    if (pci->configRead16(kIOPCIConfigVendorID) != 0x8086) {
+        return false;
+    }
+    if (pci->findPCICapability(kIOPCIPowerManagementCapability, &pm) && pm != 0) {
+        UInt16 pmcsr = pci->configRead16(pm + 4);
+        if ((pmcsr & kPCIPMCSPowerStateMask) != kPCIPMCSPowerStateD0) {
+            pci->configWrite16(pm + 4, (UInt16)(pmcsr & ~(kPCIPMCSPowerStateMask | kPCIPMCSPMEStatus)));
+            IOSleep(10);
+        }
+    }
+    pci->setMemoryEnable(true);
+
+    // the clock into the block: 120 MHz on the 100, 200 and desktop 400 series chipsets, 216 MHz on the 300
+    // series and Comet Lake, 133 MHz on the others
+    switch (id & 0xff00) {
+    case 0x9d00:
+        fInputHz = id < 0x9d80 ? 120000000 : 216000000;
+        break;
+    case 0xa100:
+    case 0xa200:
+        fInputHz = 120000000;
+        break;
+    case 0xa300:
+        fInputHz = id >= 0xa3e0 ? 120000000 : 216000000;
+        break;
+    case 0x0200:
+    case 0x0600:
+        fInputHz = 216000000;
+        break;
+    default:
+        fInputHz = 133333333;
+        break;
+    }
+    IOLog("PDDesignWareI2C: pci 8086:%04x at 0:%u.%u, %u Hz in\n", id, pci->getDeviceNumber(),
+          pci->getFunctionNumber(), fInputHz);
+    return true;
+}
+
+// the reset cleared what the firmware had set: the board's own counts when ACPI has them, or ones for the clock
+void
+PDDesignWareI2C::setupIntelTiming(IOService *provider, UInt32 hz)
+{
+    bool fast = hz > 100000;
+    OSData *board = OSDynamicCast(OSData, provider->getProperty(fast ? "fast-scl-counts" : "standard-scl-counts"));
+    UInt32 mhz = fInputHz / 1000000;
+    // high and low times in ns, with the rise and fall times of a typical board left out of the period
+    UInt32 high = mhz * (fast ? 860 : 4180) / 1000;
+    UInt32 low = mhz * (fast ? 1620 : 4920) / 1000;
+    UInt32 hold = mhz * 230 / 1000;
+
+    if (board != NULL && board->getLength() == 3 * sizeof(UInt32)) {
+        const UInt32 *v = (const UInt32 *)board->getBytesNoCopy();
+        high = v[0];
+        low = v[1];
+        if (v[2] != 0) {
+            hold = v[2];
+        }
+    }
+    wr(fast ? kFsHcnt : kSsHcnt, high);
+    wr(fast ? kFsLcnt : kSsLcnt, low);
+    wr(kSdaHold, hold);
 }
 
 // enable and disable take effect once the block confirms them in IC_ENABLE_STATUS

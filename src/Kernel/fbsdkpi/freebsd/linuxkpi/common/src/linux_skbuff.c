@@ -90,6 +90,18 @@ SYSCTL_INT(_compat_linuxkpi_skb, OID_AUTO, mem_limit, CTLFLAG_RDTUN,
 static MALLOC_DEFINE(M_LKPISKB, "lkpiskb", "Linux KPI skbuff compat");
 #endif
 
+/* A head built on a page pool's page goes back to its pool, as on Linux. */
+static void
+pd_lkpi_skb_free_ext(struct sk_buff *skb, void *head)
+{
+	if ((skb->_flags & _SKB_PP_RECYCLE) != 0) {
+		struct page *page = virt_to_head_page(head);
+
+		page_pool_put_full_page(page->pd_pool.pp, page, false);
+	} else
+		skb_free_frag(head);
+}
+
 /*
  * PureDarwin has no loader tunables, so a driver that needs compat.linuxkpi.skb.mem_limit=1
  * (rtw88's 32-bit single-segment DMA) turns it on itself before it allocates any skb.
@@ -272,6 +284,11 @@ lkpi___skb_linearize(struct sk_buff *skb)
 			shinfo->frags[fragno].size = 0;
 			shinfo->frags[fragno].offset = 0;
 			shinfo->frags[fragno].page = NULL;
+#ifdef __PUREDARWIN__
+			if ((skb->_flags & _SKB_PP_RECYCLE) != 0)
+				page_pool_put_full_page(p->pd_pool.pp, p, false);
+			else
+#endif
 			__free_page(p);
 			count++;
 		}
@@ -281,9 +298,9 @@ lkpi___skb_linearize(struct sk_buff *skb)
 		void *p;
 
 		p = skb->head;
-		skb_free_frag(p);
+		pd_lkpi_skb_free_ext(skb, p);
 		skb->head = NULL;
-		skb->_flags &= ~_SKB_FLAGS_SKBEXTFRAG;
+		skb->_flags &= ~(_SKB_FLAGS_SKBEXTFRAG | _SKB_PP_RECYCLE);
 	}
 
 #ifdef	SKB_DMA32_MALLOC
@@ -366,9 +383,9 @@ linuxkpi_kfree_skb(struct sk_buff *skb)
 			shinfo->frags[fragno].size = 0;
 			shinfo->frags[fragno].offset = 0;
 			shinfo->frags[fragno].page = NULL;
-#ifdef PAGE_IS_LKPI_PAGE
+#ifdef __PUREDARWIN__
 			if ((skb->_flags & _SKB_PP_RECYCLE) != 0)
-				page_pool_put_full_page(p->pp, p, false);
+				page_pool_put_full_page(p->pd_pool.pp, p, false);
 			else
 #endif
 				__free_page(p);
@@ -380,7 +397,7 @@ linuxkpi_kfree_skb(struct sk_buff *skb)
 		void *p;
 
 		p = skb->head;
-		skb_free_frag(p);
+		pd_lkpi_skb_free_ext(skb, p);
 		skb->head = NULL;
 	}
 

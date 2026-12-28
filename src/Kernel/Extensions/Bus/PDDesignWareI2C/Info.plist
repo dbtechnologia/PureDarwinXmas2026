@@ -37,6 +37,7 @@
 				<string>INT3433</string>
 				<string>80860F41</string>
 				<string>808622C1</string>
+				<string>pd,intel-lpss-i2c</string>
 			</array>
 			<key>IOProbeScore</key>
 			<integer>5000</integer>
@@ -50,6 +51,8 @@
 	<dict>
 		<key>org.puredarwin.iokit.PDI2CFamily</key>
 		<string>1.0.0</string>
+		<key>com.apple.iokit.IOPCIFamily</key>
+		<string>2.9</string>
 		<key>com.apple.kpi.iokit</key>
 		<string>8.0.0</string>
 		<key>com.apple.kpi.libkern</key>

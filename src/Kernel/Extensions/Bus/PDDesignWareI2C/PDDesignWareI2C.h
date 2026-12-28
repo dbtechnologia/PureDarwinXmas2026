@@ -4,6 +4,8 @@
 
 #include "PDI2CController.h"
 
+#include <IOKit/pci/IOPCIDevice.h>
+
 // A Synopsys DesignWare I2C master, as AMD (AMDI0010) and Intel LPSS ship it, polled
 class PDDesignWareI2C : public PDI2CController {
     OSDeclareDefaultStructors(PDDesignWareI2C);
@@ -21,9 +23,14 @@ private:
     void wr(UInt32 off, UInt32 v) { *(volatile UInt32 *)(fRegs + off) = v; }
     bool setEnabled(bool on);
     void setupTiming(UInt32 hz);
+    void setupIntelTiming(IOService *provider, UInt32 hz);
+    IOPCIDevice *findIntelFunction(UInt32 address);
+    bool startIntelFunction(IOPCIDevice *pci);
 
     IOMemoryMap *fMap;
     volatile UInt8 *fRegs;
+    IOPCIDevice *fPCI;          // set where the block is a PCI function, Intel LPSS from Skylake on
+    UInt32 fInputHz;
     UInt32 fTxDepth;
     UInt32 fRxDepth;
 };

@@ -13,7 +13,8 @@ PureDarwin builds Darwin from Apple's open source releases and fills the gaps wi
 - **Cocoa frameworks.** PureDarwin's own AppKit, Foundation, CoreFoundation, CoreGraphics, CoreText, QuartzCore and OpenGL, enough to run unmodified macOS applications. The stock macOS build of Firefox has run unmodified since October 2026.
 - **Graphics.** AMD, Intel and nouveau GPUs through our in-kernel FreeBSD/Linux compatibility layer (fbsdkpi), Vulkan through Mesa, and NVIDIA Maxwell, Pascal and Volta cards on NVIDIA's own 580 driver through PDNVLoader.
 - **Linux binaries.** elftrans runs unmodified Linux programs on XNU, including NVIDIA's userland (nvidia-smi, Vulkan).
-- **Drivers and filesystems.** xHCI USB 3 and AHCI storage, HD Audio, wireless networking, and a read/write ext4 driver alongside HFS+ and APFS.
+- **Drivers and filesystems.** USB 2 and 3, AHCI and NVMe storage, HD Audio, Ethernet and wireless networking, and a read/write ext4 driver alongside HFS+ and APFS.
+- **PC hardware.** Drivers for Intel Core machines of the 6th to 14th generation and AMD Ryzen ones from Zen to Zen 5, besides older ones. [HARDWARE.md](HARDWARE.md) lists them by generation, with what is missing and what has really been tested.
 
 ## Credit and forks
 

@@ -5,6 +5,7 @@
 #include <sys/queue.h>
 
 struct vm_object;
+struct page_pool;
 
 // linuxkpi's struct page is a vm_page, here backed by wired kernel memory
 struct vm_page {
@@ -16,10 +17,16 @@ struct vm_page {
 	int flags;
 	struct vm_page *pd_hnext;
 	void *pd_run;
-	// ttm keeps pool pages on these lists
+	// a page is on one of ttm's lists or in a page pool, never both
 	union {
-		TAILQ_ENTRY(vm_page) q;
-	} plinks;
+		union {
+			TAILQ_ENTRY(vm_page) q;
+		} plinks;
+		struct {
+			struct page_pool *pp;
+			vm_paddr_t dma_addr;
+		} pd_pool;
+	};
 	struct vm_object *object;
 	vm_pindex_t pindex;
 	unsigned char oflags;

@@ -56,7 +56,7 @@ in
     extra = [ "projects/libapfsrw/include" ]; arches = all; kc = x86; }
   { name = "IOHIDFamily.kext"; dir = "IOHIDFamily"; arches = all; kc = x86; }
   { name = "PDI2CFamily.kext"; dir = "PDI2CFamily"; headerTargets = true; arches = x86arm; kc = x86; }
-  { name = "PDDesignWareI2C.kext"; dir = "PDDesignWareI2C"; headers = [ "PDI2CFamily" ]; arches = x86; kc = x86; }
+  { name = "PDDesignWareI2C.kext"; dir = "PDDesignWareI2C"; headers = [ "IOPCIFamily" "PDI2CFamily" ]; arches = x86; kc = x86; }
   { name = "PDI2CHID.kext"; dir = "PDI2CHID"; headers = [ "PDI2CFamily" "IOHIDFamily" ]; arches = x86arm; kc = x86; }
   { name = "PDSPIFamily.kext"; dir = "PDSPIFamily"; headerTargets = true; arches = x86; kc = x86; }
   { name = "PDIntelLPSSSPI.kext"; dir = "PDIntelLPSSSPI"; headers = [ "IOPCIFamily" "PDSPIFamily" ]; arches = x86; kc = x86; }
@@ -110,6 +110,11 @@ in
     arches = x86arm; kc = x86; }
   { name = "PDFBSDigc.kext"; dir = "PDFBSDigc"; headers = [ "IONetworkingFamily" "IOPCIFamily" ]; extra = fbsdkpi;
     arches = x86arm; kc = x86; }
+  # freebsd alc for the atheros and killer gigabit nics and bge for the broadcom ones, aux KC like ix
+  { name = "PDFBSDalc.kext"; dir = "PDFBSDalc"; headers = [ "IONetworkingFamily" "IOPCIFamily" ]; extra = fbsdkpi;
+    arches = x86; kc = [ ]; }
+  { name = "PDFBSDbge.kext"; dir = "PDFBSDbge"; headers = [ "IONetworkingFamily" "IOPCIFamily" ]; extra = fbsdkpi;
+    arches = x86; kc = [ ]; }
   # freebsd ix for the intel 10g nics, loaded from the gpu images' aux KC like rtwn
   # freebsd aq for the aquantia and marvell aqtion 10g nics, loaded from the gpu images' aux KC like ix
   { name = "PDFBSDaq.kext"; dir = "PDFBSDaq"; headers = [ "IONetworkingFamily" "IOPCIFamily" ]; extra = fbsdkpi;
@@ -134,8 +139,14 @@ in
   # freebsd iwn for the intel 1000 to 6000 series iwlwifi only drives with dvm, aux KC like rtwn
   { name = "PDFBSDiwn.kext"; dir = "PDFBSDiwn"; headers = [ "IO80211Family" "IOPCIFamily" ]; extra = fbsdkpi;
     arches = x86; kc = [ ]; }
-  # freebsd ath for the atheros ar5212 to ar9287 cards, aux KC like rtwn
+  # freebsd ath for the atheros ar5212 to ar958x cards, aux KC like rtwn
   { name = "PDFBSDath.kext"; dir = "PDFBSDath"; headers = [ "IO80211Family" "IOPCIFamily" ]; extra = fbsdkpi;
+    arches = x86; kc = [ ]; }
+  # freebsd ath10k for the qualcomm atheros qca6174, qca9377 and qca98xx to qca99xx cards, aux KC like rtwn
+  { name = "PDFBSDath10k.kext"; dir = "PDFBSDath10k"; headers = [ "IO80211Family" "IOPCIFamily" ]; extra = fbsdkpi;
+    arches = x86; kc = [ ]; }
+  # freebsd mt76 for the mediatek mt7920 to mt7925 cards, aux KC like rtwn
+  { name = "PDFBSDmt76.kext"; dir = "PDFBSDmt76"; headers = [ "IO80211Family" "IOPCIFamily" ]; extra = fbsdkpi;
     arches = x86; kc = [ ]; }
   # freebsd run for the ralink usb dongles, aux KC like rtwn
   { name = "PDFBSDrun.kext"; dir = "PDFBSDrun"; headers = [ "IO80211Family" "IOPCIFamily" "IOUSBFamily" ]; extra = fbsdkpi;

@@ -119,6 +119,29 @@ static void pd_set_u32(IORegistryEntry *e, const char *key, uacpi_u64 v)
     pd_set_data(e, key, &x, sizeof(x));
 }
 
+// the SCL counts and the SDA hold time the board wants, in clocks of the controller, from FMCN (400 kHz) and
+// SSCN (100 kHz)
+static void pd_i2c_timing(uacpi_namespace_node *ctrl, const char *method, IOService *dev, const char *key)
+{
+    uacpi_object *obj = UACPI_NULL;
+    uacpi_object_array a;
+    UInt32 v[3] = { 0, 0, 0 };
+
+    if (uacpi_eval_simple_package(ctrl, method, &obj) != UACPI_STATUS_OK)
+        return;
+    if (uacpi_object_get_package(obj, &a) == UACPI_STATUS_OK && a.count >= 3) {
+        bool ok = true;
+        for (int i = 0; i < 3; i++) {
+            uacpi_u64 n = 0;
+            ok = ok && uacpi_object_get_integer(a.objects[i], &n) == UACPI_STATUS_OK && n <= 0xffff;
+            v[i] = (UInt32)n;
+        }
+        if (ok && v[0] != 0 && v[1] != 0)
+            pd_set_data(dev, key, v, sizeof(v));
+    }
+    uacpi_object_unref(obj);
+}
+
 // one nub per controller, found again by its ACPI path when a second device sits on the same bus
 static IOService *pd_i2c_controller(uacpi_namespace_node *ctrl, const char *path)
 {
@@ -139,14 +162,22 @@ static IOService *pd_i2c_controller(uacpi_namespace_node *ctrl, const char *path
 
     pd_i2c_regs regs = { 0, 0 };
     uacpi_id_string *hid = UACPI_NULL;
-    char name[16] = "i2c";
+    char name[24] = "i2c";
+    uacpi_u64 adr = 0;
+    bool onPCI = false;
 
     uacpi_for_each_device_resource(ctrl, "_CRS", pd_i2c_mmio_res, &regs);
     if (regs.base == 0 || regs.length == 0) {
-        kprintf("PDACPIPlatform: i2c controller %s has no registers\n", path);
-        return NULL;
-    }
-    if (uacpi_eval_hid(ctrl, &hid) == UACPI_STATUS_OK) {
+        // Intel's chipsets from Skylake on have the controllers as PCI functions of bus 0, ACPI then only gives
+        // the function's address and the registers are in its BAR0
+        onPCI = uacpi_eval_adr(ctrl, &adr) == UACPI_STATUS_OK && (adr >> 16) > 0 && (adr >> 16) < 32
+            && (adr & 0xffff) < 8;
+        if (!onPCI) {
+            kprintf("PDACPIPlatform: i2c controller %s has no registers\n", path);
+            return NULL;
+        }
+        strlcpy(name, "pd,intel-lpss-i2c", sizeof(name));
+    } else if (uacpi_eval_hid(ctrl, &hid) == UACPI_STATUS_OK) {
         strlcpy(name, hid->value, sizeof(name));
         uacpi_free_id_string(hid);
     }
@@ -160,7 +191,13 @@ static IOService *pd_i2c_controller(uacpi_namespace_node *ctrl, const char *path
     dev->setName(name, gIODTPlane);
     dev->setProperty("acpi-path", path);
     pd_set_data(dev, "compatible", name, (unsigned)strlen(name) + 1);
-    IODeviceMemory *mem = IODeviceMemory::withRange((IOPhysicalAddress)regs.base, (IOPhysicalLength)regs.length);
+    if (onPCI) {
+        dev->setProperty("pci-address", (UInt32)adr, 32);
+        pd_i2c_timing(ctrl, "FMCN", dev, "fast-scl-counts");
+        pd_i2c_timing(ctrl, "SSCN", dev, "standard-scl-counts");
+    }
+    IODeviceMemory *mem = onPCI ? NULL
+        : IODeviceMemory::withRange((IOPhysicalAddress)regs.base, (IOPhysicalLength)regs.length);
     if (mem) {
         OSArray *ranges = OSArray::withObjects((const OSObject **)&mem, 1);
         dev->setDeviceMemory(ranges);
@@ -171,7 +208,10 @@ static IOService *pd_i2c_controller(uacpi_namespace_node *ctrl, const char *path
         dev->release();
         return NULL;
     }
-    kprintf("PDACPIPlatform: i2c controller %s (%s) regs 0x%llx+0x%llx\n", path, name, regs.base, regs.length);
+    if (onPCI)
+        kprintf("PDACPIPlatform: i2c controller %s is pci 0:%u.%u\n", path, (unsigned)(adr >> 16), (unsigned)(adr & 7));
+    else
+        kprintf("PDACPIPlatform: i2c controller %s (%s) regs 0x%llx+0x%llx\n", path, name, regs.base, regs.length);
     if (sNewControllers)
         sNewControllers->setObject(dev);
     dev->release();

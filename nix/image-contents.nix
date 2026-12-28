@@ -1399,7 +1399,7 @@ let
         extraPackages = lib.unique (lib.attrValues waylandOnlyExtraPackageSet
           ++ map (p: if p == pd.neuswc then pd.neuswcXwayland else p) waylandDesktopPackages
           ++ gpuDefaultPackages ++ [ pdkextFiles pd.ladybird-app pd.sdl2 pd.ffmpeg ]
-          ++ [ rtw89FirmwareBuild rtw88FirmwareBuild rtwnFirmwareBuild iwnFirmwareBuild runFirmwareBuild qwxFirmwareBuild ]);
+          ++ [ rtw89FirmwareBuild rtw88FirmwareBuild rtwnFirmwareBuild iwnFirmwareBuild runFirmwareBuild qwxFirmwareBuild mt76FirmwareBuild ath10kFirmwareBuild ]);
         kc = kcGpuBuild;
         xnuLoader = xnuLoaderDefault;
         apfsprogs = pkgs.apfsprogs;
@@ -1630,6 +1630,41 @@ let
         [ "$(stat -c %s $fw/runfw)" = 8192 ] || { echo "runfw is not 8 KB" >&2; exit 1; }
         cp ${pkgs.linux-firmware.src}/LICENSES/LICENCE.ralink-firmware.txt $fw/LICENCE.runfw.txt
       '';
+      # mediatek mt7920, mt7921, mt7922 and mt7925 firmware for PDFBSDmt76, under the paths the driver asks for
+      mt76FirmwareBuild = pkgs.runCommand "puredarwin-mt76-firmware" (linuxFirmwareLicence [ "LICENCE.mediatek" ]) ''
+        fw=$out/Library/Firmware
+        mkdir -p $fw/mediatek/mt7925
+        for f in WIFI_MT7961_patch_mcu_1_2_hdr WIFI_RAM_CODE_MT7961_1 WIFI_MT7961_patch_mcu_1a_2_hdr WIFI_RAM_CODE_MT7961_1a \
+          WIFI_MT7922_patch_mcu_1_1_hdr WIFI_RAM_CODE_MT7922_1 \
+          mt7925/WIFI_MT7925_PATCH_MCU_1_1_hdr mt7925/WIFI_RAM_CODE_MT7925_1_1; do
+          src=${pkgs.linux-firmware}/lib/firmware/mediatek/$f.bin
+          if [ -e "$src.zst" ]; then ${pkgs.zstd}/bin/zstd -dqf "$src.zst" -o $fw/mediatek/$f.bin
+          elif [ -e "$src.xz" ]; then ${pkgs.xz}/bin/xz -dc "$src.xz" > $fw/mediatek/$f.bin
+          else cp -L "$src" $fw/mediatek/$f.bin
+          fi
+        done
+        cp ${pkgs.linux-firmware.src}/LICENSES/LICENCE.mediatek $fw/mediatek/
+      '';
+      # qualcomm atheros firmware for PDFBSDath10k, under the paths the driver asks for
+      ath10kFirmwareBuild = pkgs.runCommand "puredarwin-ath10k-firmware" (linuxFirmwareLicence [ "LICENSE.QualcommAtheros_ath10k" ]) ''
+        from=${pkgs.linux-firmware}/lib/firmware/ath10k
+        fw=$out/Library/Firmware/ath10k
+        for d in QCA6174/hw2.1 QCA6174/hw3.0 QCA9377/hw1.0 QCA988X/hw2.0 QCA9887/hw1.0 QCA9888/hw2.0 QCA9984/hw1.0 QCA99X0/hw2.0; do
+          mkdir -p $fw/$d
+          for src in $from/$d/board*.bin* $from/$d/firmware-[0-9].bin* $from/$d/notice_ath10k_firmware-[0-9].txt*; do
+            [ -e "$src" ] || continue
+            name=$(basename "$src")
+            case "$src" in
+              *.zst) ${pkgs.zstd}/bin/zstd -dqf "$src" -o "$fw/$d/''${name%.zst}" ;;
+              *.xz) ${pkgs.xz}/bin/xz -dc "$src" > "$fw/$d/''${name%.xz}" ;;
+              *) cp -L "$src" "$fw/$d/" ;;
+            esac
+          done
+          ls $fw/$d/firmware-[0-9].bin $fw/$d/board*.bin
+        done
+        cp ${pkgs.linux-firmware.src}/LICENSES/LICENSE.QualcommAtheros_ath10k $fw/ 2>/dev/null || \
+          cp ${pkgs.linux-firmware.src}/LICENSE.QualcommAtheros_ath10k $fw/
+      '';
       # WCN6855 firmware for PDQwx from linux-firmware, under the names qwx(4) asks for
       qwxFirmwareBuild = pkgs.runCommand "puredarwin-qwx-firmware" (linuxFirmwareLicence [ "LICENSE.QualcommAtheros_ath10k" "ath11k/WCN6855/hw2.0/Notice.txt" ]) ''
         fw=$out/Library/Firmware/qwx
@@ -1714,6 +1749,8 @@ let
           iwnFirmwareBuild
           runFirmwareBuild
           qwxFirmwareBuild
+          mt76FirmwareBuild
+          ath10kFirmwareBuild
           adrenoFirmwareBuild
           pd.localeData
           pd.corefoundation
@@ -1789,7 +1826,7 @@ let
       '';
       minimalPackages = [
         # wireless firmware, a machine without a cable has to get online to fetch anything else
-        rtw89FirmwareBuild rtw88FirmwareBuild rtwnFirmwareBuild iwnFirmwareBuild runFirmwareBuild qwxFirmwareBuild
+        rtw89FirmwareBuild rtw88FirmwareBuild rtwnFirmwareBuild iwnFirmwareBuild runFirmwareBuild qwxFirmwareBuild mt76FirmwareBuild ath10kFirmwareBuild
         # the frameworks the daemons load, and the ones command line programs link
         pd.corefoundation pd.icu pd.libcxxabiDylib pd.libcxxDylib pd.libobjc pd.foundation
         (pd."framework-compat".override { textSystem = true; })

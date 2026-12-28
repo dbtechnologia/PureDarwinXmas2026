@@ -174,8 +174,13 @@ IOService *RavynHDAudio::probe(IOService *provider, SInt32 *score)
     bool knownId = (vendor == 0x8086 && (device == 0x2668 || device == 0x293E));
     uint32_t classCode = pci->configRead32(kIOPCIConfigRevisionID) >> 8;
     bool classMatch = (classCode == 0x040300);
+    // Intel's controllers from Skylake on report class 0x0401 or 0x0403 with another interface byte while the
+    // firmware leaves their audio DSP on, as most laptops do. The HD Audio registers in BAR0 work the same, so
+    // the ids the plist lists are enough.
+    uint8_t subclass = (classCode >> 8) & 0xFF;
+    bool dspMatch = vendor == 0x8086 && (classCode >> 16) == 0x04 && (subclass == 0x01 || subclass == 0x03);
 
-    if (!knownId && !classMatch)
+    if (!knownId && !classMatch && !dspMatch)
         return NULL;
 
     if (score)
@@ -1029,6 +1034,33 @@ static bool readMemoryBAR(IOPCIDevice *pci, UInt8 reg, uint64_t *outBase, uint64
     return true;
 }
 
+// ATI, AMD and NVIDIA controllers read memory past the cpu caches until told to snoop them, the firmware does not
+// always do it. Registers and values as in FreeBSD's sys/dev/sound/pci/hda/hdac.c.
+static void enableSnoop(IOPCIDevice *pci)
+{
+    static const struct {
+        uint16_t vendor;
+        uint8_t reg, keep, enable;
+    } snoop[] = {
+        { 0x1002, 0x42, 0xf8, 0x02 },
+        { 0x1022, 0x42, 0xf8, 0x02 },
+        { 0x10de, 0x4e, 0xf0, 0x0f },
+    };
+    uint16_t vendor = pci->configRead16(kIOPCIConfigVendorID);
+
+    for (unsigned i = 0; i < sizeof(snoop) / sizeof(snoop[0]); i++) {
+        if (snoop[i].vendor != vendor)
+            continue;
+        uint8_t v = pci->configRead8(snoop[i].reg);
+        if ((v & snoop[i].enable) == snoop[i].enable)
+            return;
+        pci->configWrite8(snoop[i].reg, (v & snoop[i].keep) | snoop[i].enable);
+        if ((pci->configRead8(snoop[i].reg) & snoop[i].enable) != snoop[i].enable)
+            IOLog("RavynHDAudio: pcie snoop did not turn on\n");
+        return;
+    }
+}
+
 bool RavynHDAudio::initHardware(IOService *provider)
 {
     if (!super::initHardware(provider))
@@ -1049,6 +1081,7 @@ bool RavynHDAudio::initHardware(IOService *provider)
     }
     fPCIDevice->setBusMasterEnable(true);
     fPCIDevice->setMemoryEnable(true);
+    enableSnoop(fPCIDevice);
 
     // Map BAR0 (register space). Two paths, mirroring RavynAHCIPort/PDE1000:
     //  1. The provider's IODeviceMemory range (must map kIOMapAnywhere; map()

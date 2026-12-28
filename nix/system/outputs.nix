@@ -33,6 +33,17 @@ rec {
       paths = [ kextBuilds.IOUSBFamily kextBuilds.RavynXHCIPort ];
     };
     kexts-atheros = kextBuilds.PDFBSDath;
+    kexts-ath10k = kextBuilds.PDFBSDath10k;
+    kexts-mediatek = kextBuilds.PDFBSDmt76;
+    kexts-ethernet = pkgs.symlinkJoin {
+      name = "puredarwin-kexts-ethernet";
+      paths = [ kextBuilds.PDFBSDem kextBuilds.PDFBSDalc kextBuilds.PDFBSDbge ];
+    };
+    kexts-i2c = pkgs.symlinkJoin {
+      name = "puredarwin-kexts-i2c";
+      paths = [ kextBuilds.PDACPIPlatform kextBuilds.PDDesignWareI2C ];
+    };
+    kexts-hdaudio = kextBuilds.RavynHDAudio;
     apple-sdk = appleSdk;
     apple-sdk-xcode = appleSdkXcode;
     cg-screen-demo = cgScreenDemoBuild;
