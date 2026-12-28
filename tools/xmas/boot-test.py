@@ -124,6 +124,7 @@ def main():
     p.add_argument('--cpu', default='SandyBridge,vendor=GenuineIntel')
     p.add_argument('--io', action='store_true')
     p.add_argument('--login', action='store_true')
+    p.add_argument('--stall', action='store_true', help='make the disk silent for a while, it must recover')
     a = p.parse_args()
     os.makedirs(a.out, exist_ok=True)
     m = Machine(a)
@@ -176,10 +177,23 @@ def main():
                   'checksums read from the disk after the reset match')
         m.shot('4-after-reset')
 
+    stalled = None
+    if up and a.stall:
+        stalled = len(m.text())
+        m.hmp('block_set_io_throttle system 0 0 0 1 0 0')
+        threading.Timer(25, lambda: m.hmp('block_set_io_throttle system 0 0 0 0 0 0')).start()
+        # files nothing has read yet, so the reads reach the disk
+        ok = m.run('cat /System/Library/Extensions/*/Contents/MacOS/* | cksum; ls -lR /usr/lib /usr/share | cksum', 240)
+        during = m.text(stalled)
+        check(ok is not None and b'I/O error' not in during, 'reads finish after the disk was silent')
+        check(b'reset recovery' in during, 'the driver ran its reset recovery')
+
     if up and not a.io:
         time.sleep(60)
     m.shot('5-end')
     log = m.text()
+    if stalled is not None:
+        log = log[:stalled]     # timeouts are expected after this point
     for line in log.splitlines():
         if BAD.search(line):
             print('LOG', line[:300].decode('utf-8', 'replace'))

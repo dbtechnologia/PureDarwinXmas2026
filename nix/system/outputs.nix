@@ -30,7 +30,7 @@ rec {
     kexts-ahci = kextBuilds.RavynAHCIPort;
     kexts-usb = pkgs.symlinkJoin {
       name = "puredarwin-kexts-usb";
-      paths = [ kextBuilds.IOUSBFamily kextBuilds.AppleUSBEHCI kextBuilds.RavynXHCIPort ];
+      paths = [ kextBuilds.IOUSBFamily kextBuilds.RavynXHCIPort ];
     };
     kexts-atheros = kextBuilds.PDFBSDath;
     apple-sdk = appleSdk;

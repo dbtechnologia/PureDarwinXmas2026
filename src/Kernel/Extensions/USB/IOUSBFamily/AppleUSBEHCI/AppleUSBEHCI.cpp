@@ -750,6 +750,8 @@ UInt32 AppleUSBEHCI::qhSplitCaps(USBDeviceAddress address, bool periodic)
         caps |= ((UInt32)_addrTTHub[a] << kEHCIQHHubAddrShift) | ((UInt32)_addrTTPort[a] << kEHCIQHPortShift);
         if (periodic)
             caps |= 0x01U | (0x1cU << kEHCIQHCMaskShift);
+    } else if (periodic) {
+        caps |= 0x01U;      // a periodic queue head needs a start microframe at high speed too (ehci 3.6.2)
     }
     return caps;
 }
@@ -945,7 +947,9 @@ IOReturn AppleUSBEHCI::interruptTransfer(IOMemoryDescriptor *buffer,
     fillQTD(td, 0, kEHCIqTDPIDIn, toggle, (USBPhysicalAddress32)dataMem->getPhysicalAddress(),
             length, true);
 
-    _intrQH->endpointCaps = HostToUSBLong(((UInt32)address & 0x7fU) |
+    // the toggle comes from the qTD: with DTC clear every read would expect DATA0, and the controller
+    // acknowledges and drops the DATA1 packets, so every second report of a real device was lost
+    _intrQH->endpointCaps = HostToUSBLong(((UInt32)address & 0x7fU) | kEHCIQHDTC |
                                           ((UInt32)epNum << 8) |
                                           qhSpeedCaps(address, false) |
                                           ((UInt32)(endpoint->maxPacketSize ? endpoint->maxPacketSize : 8)
@@ -981,15 +985,17 @@ IOReturn AppleUSBEHCI::interruptTransfer(IOMemoryDescriptor *buffer,
 
     if (ret == kIOReturnTimeout) {
         ret = kIOUSBTransactionTimeout;
-    } else if (ret == kIOReturnSuccess && (token & kEHCIqTDStatusHalted)) {
-        ret = kIOReturnIOError;
+    } else if (token & kEHCIqTDStatusHalted) {
+        // babble, a buffer or a transaction error is a bad packet, a halt without one is a stall and
+        // lasts until the reader clears it
+        ret = (token & 0x38U) ? kIOReturnIOError : kIOUSBPipeStalled;
     } else if (ret == kIOReturnSuccess) {
+        _intrDataToggle[address & 0x7fU][epNum] ^= 1;
         UInt32 remaining = (token & kEHCIqTDBytesMask) >> kEHCIqTDBytesShift;
         UInt32 moved = length - remaining;
         if (moved) {
             usbDMASync(dataMem, _dmaCoherent);
             buffer->writeBytes(0, dataMem->getBytesNoCopy(), moved);
-            _intrDataToggle[address & 0x7fU][epNum] ^= 1;
         } else {
             ret = kIOUSBTransactionTimeout;
         }
@@ -1912,6 +1918,8 @@ IOReturn AppleUSBEHCI::UIMClearPipeStall(USBDeviceAddress address, Endpoint *end
 {
     if (!endpoint)
         return kIOReturnBadArgument;
+    if (endpoint->transferType == kUSBInterrupt)
+        _intrDataToggle[address & 0x7fU][endpoint->number & 0x0fU] = 0;
     if (endpoint->transferType != kUSBBulk)
         return kIOReturnSuccess;
 
