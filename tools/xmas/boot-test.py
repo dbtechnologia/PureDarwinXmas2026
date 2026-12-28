@@ -9,7 +9,7 @@ running system, which has to mount them under /Volumes, read them, write to the 
 With --desktop, which needs --login, the pointer and the keyboard work the Finder, the Dock, the right mouse button
 and the password dialog, and the shell says what came of it. With --mouse a USB mouse is plugged in, moved, pulled out and plugged in again. With --off, which needs --login for
 the password, the system is shut down at the end with the mouse still in, and the machine has to switch itself off.
-With --swap shells hold more memory than the machine has, which must reach the swap files and come back intact.
+With --swap processes hold more memory than the machine has, which must reach the swap files and come back intact.
 """
 import argparse, json, os, re, socket, subprocess, sys, threading, time
 
@@ -394,20 +394,20 @@ def power_off(m, check):
 
 
 def swap(m, check):
-    """Shells that hold more memory than there is, each checks that what it held is still the same."""
+    """Copies that each hold a piece of a file in memory, together more than there is, and must give it back intact."""
     m.run('sysctl hw.memsize vm.swapfileprefix vm.swapusage; ls -ld /private/var/vm; df -k /', 60)
-    # random data, as text so that a shell variable can hold it: the compressor gains little on it
-    chunk = 200
-    n = m.a.mem * 5 // 4 // chunk
-    m.run(f'cd; dd if=/dev/urandom bs=1048576 count={chunk * 3 // 4} 2>/dev/null | base64 > held; '
-          'sync; printf "%s\\n" "$(cat held)" | cksum > held.sum; ls -l held; cat held.sum', 600)
-    out = m.run(f'for i in $(seq {n}); do ( x=$(cat held); sleep 60; '
-                'printf "%s\\n" "$x" | cksum | cmp -s - held.sum && echo in""tact ) & done; sleep 55; '
+    # random data, the compressor gains nothing on it. dd holds all of its one block until the reader wakes up, and
+    # the readers wake up one after another, so that the machine pages and does not thrash
+    n = m.a.mem * 5 // 4 // 100
+    m.run('cd; dd if=/dev/urandom of=held bs=1048576 count=100 2>/dev/null; sync; cksum < held > held.sum; '
+          'ls -l held; cat held.sum', 600)
+    out = m.run(f'for i in $(seq {n}); do ( dd if=held bs=104857600 2>/dev/null | '
+                '( sleep $((90 + i * 5)); cksum ) | cmp -s - held.sum && echo in""tact ) & done; sleep 85; '
                 'sysctl vm.swapusage; ls -l /private/var/vm; wait', 2400) or ''
     used = re.search(r'used = ([\d.]+)M', out)
     check('swapfile0' in out, 'the kernel made a swap file')
     check(bool(used) and float(used.group(1)) > 50, 'memory was written to swap')
-    check(out.count('intact') == n, f'what {n} shells held came back the same')
+    check(out.count('intact') == n, f'what {n} copies held came back the same')
     m.run('rm -f held held.sum; sysctl vm.swapusage', 60)
 
 

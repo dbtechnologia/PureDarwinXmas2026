@@ -24,7 +24,8 @@ seen it work: see [Tested](#tested) for that, the list is short.
 
 ## By device
 
-- **Intel graphics** (PDDRMi915): Sandy Bridge to Arrow Lake.
+- **Intel graphics** (PDDRMi915): Sandy Bridge to Arrow Lake. An HD 3000 has no memory of its own: it addresses up to
+  2048 MB of the RAM, taken as programs need it. When RAM runs low, buffers the GPU is not using become pageable.
 - **AMD graphics**: PDDRMamdgpu for GCN 2 to RDNA 4 cards and the APUs from Kaveri on, PDDRMradeon for the Radeon
   HD 4600, 6400 to 6600 and 6900M families.
 - **NVIDIA graphics**: PDDRMnouveau, and PDNVLoader with NVIDIA's own driver in the image made for it.
@@ -39,6 +40,9 @@ seen it work: see [Tested](#tested) for that, the list is short.
   Disks of an Intel RAID volume are seen one by one, do not write to them.
 - **Touchpads**: PS/2, and I2C HID through PDDesignWareI2C. The Intel controllers that are PCI functions are
   found through their ACPI node.
+
+- **Swap**: rc.server names `/private/var/vm/swapfile` in `vm.swapfileprefix`, and that turns swap on. The files are
+  up to 1 GB each and leave a sixteenth of the disk free. `pd-gfxinfo` shows the state.
 
 ## Not supported
 

@@ -24,7 +24,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: sata, args: "--bus sata --mem 3072 --login --io --mouse --off" }
+          - { name: sata, args: "--bus sata --mem 3072 --login --io --swap --mouse --off" }
           - { name: ehci-2g, args: "--bus ehci --mem 2048 --stall" }
           - { name: ehci-8g, args: "--bus ehci --mem 8192 --login --mouse --off --sticks fat32-mbr.img fat32-plain.img" }
           - { name: xhci-2g, args: "--bus xhci --mem 2048 --stall" }
