@@ -9,6 +9,7 @@ running system, which has to mount them under /Volumes, read them, write to the 
 With --desktop, which needs --login, the pointer and the keyboard work the Finder, the Dock, the right mouse button
 and the password dialog, and the shell says what came of it. With --mouse a USB mouse is plugged in, moved, pulled out and plugged in again. With --off, which needs --login for
 the password, the system is shut down at the end with the mouse still in, and the machine has to switch itself off.
+With --swap shells hold more memory than the machine has, which must reach the swap files and come back intact.
 """
 import argparse, json, os, re, socket, subprocess, sys, threading, time
 
@@ -392,6 +393,24 @@ def power_off(m, check):
     check(b'panic(' not in said and b'power off unavailable' not in said, 'no panic and no fallback on the way')
 
 
+def swap(m, check):
+    """Shells that hold more memory than there is, each checks that what it held is still the same."""
+    m.run('sysctl hw.memsize vm.swapfileprefix vm.swapusage; ls -ld /private/var/vm; df -k /', 60)
+    # random data, as text so that a shell variable can hold it: the compressor gains little on it
+    chunk = 200
+    n = m.a.mem * 5 // 4 // chunk
+    m.run(f'cd; dd if=/dev/urandom bs=1048576 count={chunk * 3 // 4} 2>/dev/null | base64 > held; '
+          'sync; printf "%s\\n" "$(cat held)" | cksum > held.sum; ls -l held; cat held.sum', 600)
+    out = m.run(f'for i in $(seq {n}); do ( x=$(cat held); sleep 60; '
+                'printf "%s\\n" "$x" | cksum | cmp -s - held.sum && echo in""tact ) & done; sleep 55; '
+                'sysctl vm.swapusage; ls -l /private/var/vm; wait', 2400) or ''
+    used = re.search(r'used = ([\d.]+)M', out)
+    check('swapfile0' in out, 'the kernel made a swap file')
+    check(bool(used) and float(used.group(1)) > 50, 'memory was written to swap')
+    check(out.count('intact') == n, f'what {n} shells held came back the same')
+    m.run('rm -f held held.sum; sysctl vm.swapusage', 60)
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('--disk', required=True)
@@ -403,6 +422,7 @@ def main():
     p.add_argument('--io', action='store_true')
     p.add_argument('--login', action='store_true')
     p.add_argument('--desktop', action='store_true')
+    p.add_argument('--swap', action='store_true', help='use more memory than there is')
     p.add_argument('--stall', action='store_true', help='make the disk silent for a while, it must recover')
     p.add_argument('--mouse', action='store_true')
     p.add_argument('--off', action='store_true')
@@ -470,6 +490,10 @@ def main():
 
     if up and a.mouse:
         mouse(m, check)
+
+    if up and a.swap:
+        swap(m, check)
+        m.shot('4-after-swap')
 
     stalled = None
     if up and a.stall:
