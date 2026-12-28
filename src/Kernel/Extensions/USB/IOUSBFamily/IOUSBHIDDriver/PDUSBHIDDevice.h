@@ -34,6 +34,9 @@ public:
 private:
 	static void pollThread(void *arg, wait_result_t wr);
 	void pollLoop(void);
+	OSData *readDescriptor(void);
+	OSData *bootDescriptor(void);
+	UInt32 maxInputReport(void);
 	IOReturn classRequest(bool in, UInt8 request, UInt16 value, void *data, UInt16 length, UInt32 *done);
 	static void setLEDs(void *target, UInt8 leds);
 

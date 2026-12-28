@@ -51,7 +51,8 @@ seen it work: see [Tested](#tested) for that, the list is short.
 
 ## Tested
 
-- Dell Inspiron N4050 (Core i, 2nd gen): starts to the desktop from USB. USB sticks still fail on it.
+- Dell Inspiron N4050 (Core i, 2nd gen): starts to the desktop from USB, and USB sticks work. USB mice did not in the last
+  image it ran. Their driver has been reworked since and is still to be tried on it.
 - Mac mini 7,1: does not start from USB yet, the reads from the stick time out.
 - QEMU: starts from SATA, EHCI and xHCI disks (the "Xmas boot test" workflow).
 
