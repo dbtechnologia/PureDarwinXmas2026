@@ -29,6 +29,50 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 extern Boolean _CTFontFamilyIsStandIn(CFStringRef family);
 
+// the panel grows at the bottom by the height of the accessory view, and gives it back
+@interface NSPanel (PDAccessoryView)
+-(void)_pdReplaceAccessoryView:(NSView *)old with:(NSView *)view;
+@end
+
+@implementation NSPanel (PDAccessoryView)
+-(void)_pdReplaceAccessoryView:(NSView *)old with:(NSView *)view {
+   NSView    *content=[self contentView];
+   NSArray   *subviews;
+   NSSize     minimum=[self minSize];
+   NSRect     frame=[self frame];
+   CGFloat    change=0;
+
+   if(old==view)
+    return;
+   if(old!=nil && [old superview]==content){
+    change-=NSHeight([old frame]);
+    [old removeFromSuperview];
+   }
+   subviews=[[[content subviews] copy] autorelease];
+   if(view!=nil)
+    change+=NSHeight([view frame]);
+   frame.size.height+=change;
+   frame.origin.y-=change;
+   // moved by hand, the masks would stretch what is there
+   [content setAutoresizesSubviews:NO];
+   [self setMinSize:NSMakeSize(minimum.width,MAX(minimum.height+change,0))];
+   [self setFrame:frame display:NO];
+   for(NSView *subview in subviews){
+    NSPoint origin=[subview frame].origin;
+
+    origin.y+=change;
+    [subview setFrameOrigin:origin];
+   }
+   [content setAutoresizesSubviews:YES];
+   if(view!=nil){
+    [view setFrame:NSMakeRect(0,0,NSWidth([content bounds]),NSHeight([view frame]))];
+    [view setAutoresizingMask:NSViewWidthSizable|NSViewMaxYMargin];
+    [content addSubview:view];
+   }
+   [content setNeedsDisplay:YES];
+}
+@end
+
 @implementation NSFontPanel
 
 // the panel shows the free families only, the macOS names that stand on them stay out of sight
@@ -107,9 +151,9 @@ extern Boolean _CTFontFamilyIsStandIn(CFStringRef family);
 
 -(void)setAccessoryView:(NSView *)view {
    view=[view retain];
+   [self _pdReplaceAccessoryView:_accessoryView with:view];
    [_accessoryView release];
    _accessoryView=view;
-   NSUnimplementedMethod();
 }
 
 -(BOOL)worksWhenModal {
@@ -117,7 +161,7 @@ extern Boolean _CTFontFamilyIsStandIn(CFStringRef family);
 }
 
 -(void)reloadDefaultFontFamilies {
-   NSUnimplementedMethod();
+   [self buildFamilyMatrix];
 }
 
 -(NSString *)selectedFamilyName {

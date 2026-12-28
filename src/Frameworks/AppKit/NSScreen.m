@@ -144,11 +144,6 @@ NSString * const NSScreenColorSpaceDidChangeNotification = @"NSScreenColorSpaceD
 }
 
 // FIXME: remove - deprecated from 10.6
-// what a display link on this screen ticks at
--(NSInteger)maximumFramesPerSecond {
-   return 60;
-}
-
 -(CGFloat)userSpaceScaleFactor {
    return 1.0;
 }

@@ -58,12 +58,11 @@ static BOOL _isContextHelpModeActive=NO;
    return NO;
 }
 
+// there is no help viewer to open a book in
 -(void)findString:(NSString *)string inBook:(NSString *)bookName {
-   NSUnimplementedMethod();
 }
 
 -(void)openHelpAnchor:(NSString *)anchor inBook:(NSString *)bookName {
-   NSUnimplementedMethod();
 }
 
 @end

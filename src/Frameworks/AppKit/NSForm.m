@@ -174,7 +174,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)selectTextAtIndex:(NSInteger)index {
-   NSUnimplementedMethod();
+   [self setKeyCell:[self cellAtRow:index column:0]];
+   [self becomeFirstResponder];
 }
 
 -(void)drawCellAtIndex:(NSInteger)index {

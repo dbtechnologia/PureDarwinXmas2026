@@ -90,6 +90,8 @@ extern void _dispatch_main_queue_callback_4CF(void *);
 
 @interface NSApplication (PDMenuClientMain)
 - (void)_reopen;
+- (void)_pdPublishState;
+- (BOOL)_raiseVisibleWindows;
 - (void)_activateMenuItemAtPath:(NSArray *)indexPath forWindow:(NSNumber *)windowId;
 @end
 
@@ -684,7 +686,7 @@ static NSTimeInterval buttonTime(const struct mach_event *event) {
                             if(data.active == 1 && data.windowID != 0) {
                                 NSWindow *win = [self windowWithWindowNumber:data.windowID];
                                 if(win)
-                                    [win showForActivation];
+                                    [win _showForActivation];
                             }
                             if(data.active && !_isActive)
                                 [[NSNotificationCenter defaultCenter]
@@ -991,47 +993,47 @@ static NSTimeInterval buttonTime(const struct mach_event *event) {
    // a drag source keeps its window where it is, and windows only reorder on request here
 }
 
+// what the delegate hears about through the notification center, each only when it has the method
+-(void)_pdObserveForDelegate:(BOOL)observe {
+   struct {
+    NSString *name;
+    SEL       selector;
+   } notes[]={
+    { NSApplicationWillFinishLaunchingNotification,@selector(applicationWillFinishLaunching:) },
+    { NSApplicationDidFinishLaunchingNotification,@selector(applicationDidFinishLaunching:) },
+    { NSApplicationWillBecomeActiveNotification,@selector(applicationWillBecomeActive:) },
+    { NSApplicationDidBecomeActiveNotification,@selector(applicationDidBecomeActive:) },
+    { NSApplicationWillResignActiveNotification,@selector(applicationWillResignActive:) },
+    { NSApplicationDidResignActiveNotification,@selector(applicationDidResignActive:) },
+    { NSApplicationWillHideNotification,@selector(applicationWillHide:) },
+    { NSApplicationDidHideNotification,@selector(applicationDidHide:) },
+    { NSApplicationWillUnhideNotification,@selector(applicationWillUnhide:) },
+    { NSApplicationDidUnhideNotification,@selector(applicationDidUnhide:) },
+    { NSApplicationWillUpdateNotification,@selector(applicationWillUpdate:) },
+    { NSApplicationDidUpdateNotification,@selector(applicationDidUpdate:) },
+    { NSApplicationDidChangeScreenParametersNotification,@selector(applicationDidChangeScreenParameters:) },
+    { NSApplicationDidChangeOcclusionStateNotification,@selector(applicationDidChangeOcclusionState:) },
+    { NSApplicationWillTerminateNotification,@selector(applicationWillTerminate:) },
+   };
+   NSNotificationCenter *center=[NSNotificationCenter defaultCenter];
+   unsigned i;
+
+   for(i=0;i<sizeof(notes)/sizeof(notes[0]);i++){
+    if(![_delegate respondsToSelector:notes[i].selector])
+     continue;
+    if(observe)
+     [center addObserver:_delegate selector:notes[i].selector name:notes[i].name object:self];
+    else
+     [center removeObserver:_delegate name:notes[i].name object:self];
+   }
+}
+
 -(void)unregisterDelegate {
-    if([_delegate respondsToSelector:@selector(applicationWillFinishLaunching:)]){
-        [[NSNotificationCenter defaultCenter] removeObserver:_delegate
-                                                     name:NSApplicationWillFinishLaunchingNotification object:self];
-    }
-    if([_delegate respondsToSelector:@selector(applicationDidFinishLaunching:)]){
-        [[NSNotificationCenter defaultCenter] removeObserver:_delegate
-                                                     name:NSApplicationDidFinishLaunchingNotification object:self];
-    }
-    if([_delegate respondsToSelector:@selector(applicationDidBecomeActive:)]){
-        [[NSNotificationCenter defaultCenter] removeObserver:_delegate
-                                                     name: NSApplicationDidBecomeActiveNotification object:self];
-    }
-    if([_delegate respondsToSelector:@selector(applicationWillTerminate:)]){
-        [[NSNotificationCenter defaultCenter] removeObserver:_delegate
-                                                     name: NSApplicationWillTerminateNotification object:self];
-    }
+   [self _pdObserveForDelegate:NO];
 }
 
 -(void)registerDelegate {
-    if([_delegate respondsToSelector:@selector(applicationWillFinishLaunching:)]){
-     [[NSNotificationCenter defaultCenter] addObserver:_delegate
-       selector:@selector(applicationWillFinishLaunching:)
-        name:NSApplicationWillFinishLaunchingNotification object:self];
-    }
-    if([_delegate respondsToSelector:@selector(applicationDidFinishLaunching:)]){
-     [[NSNotificationCenter defaultCenter] addObserver:_delegate
-       selector:@selector(applicationDidFinishLaunching:)
-        name:NSApplicationDidFinishLaunchingNotification object:self];
-    }
-    if([_delegate respondsToSelector:@selector(applicationDidBecomeActive:)]){
-     [[NSNotificationCenter defaultCenter] addObserver:_delegate
-       selector:@selector(applicationDidBecomeActive:)
-        name: NSApplicationDidBecomeActiveNotification object:self];
-    }
-   if([_delegate respondsToSelector:@selector(applicationWillTerminate:)]){
-      [[NSNotificationCenter defaultCenter] addObserver:_delegate
-                                               selector:@selector(applicationWillTerminate:)
-                                                   name: NSApplicationWillTerminateNotification object:self];
-   }
-
+   [self _pdObserveForDelegate:YES];
 }
 
 // the delegate is a zeroing weak reference as on macOS, so an ARC app whose delegate went away sees nil.
@@ -2642,7 +2644,11 @@ static id PDSupplementalTarget(id responder,SEL action,id sender) {
 }
 
 -(void)updateWindows {
+   NSNotificationCenter *center=[NSNotificationCenter defaultCenter];
+
+   [center postNotificationName:NSApplicationWillUpdateNotification object:self];
    [_windows makeObjectsPerformSelector:@selector(update)];
+   [center postNotificationName:NSApplicationDidUpdateNotification object:self];
 }
 
 /* A Wayland compositor has no concept of activating an application, so
@@ -2681,6 +2687,7 @@ static NSApplicationActivationPolicy activationPolicy = NSApplicationActivationP
 
 -(BOOL)setActivationPolicy:(NSApplicationActivationPolicy)policy {
    activationPolicy = policy;
+   [self _pdPublishState];
    return YES;
 }
 
@@ -2848,9 +2855,14 @@ static NSApplicationActivationPolicy activationPolicy = NSApplicationActivationP
         [self abortModal];
 }
 
+// NSAppKitAdditions.m
+extern NSString *const NSWindowWillBeginSheetNotification;
+extern NSString *const NSWindowDidEndSheetNotification;
+
 -(void)beginSheet:(NSWindow *)sheet modalForWindow:(NSWindow *)window modalDelegate:modalDelegate didEndSelector:(SEL)didEndSelector contextInfo:(void *)contextInfo {
     NSSheetContext *context=[NSSheetContext sheetContextWithSheet:sheet modalDelegate:modalDelegate didEndSelector:didEndSelector contextInfo:contextInfo frame:[sheet frame]];
 
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowWillBeginSheetNotification object:window];
     if ([[NSUserDefaults standardUserDefaults] boolForKey: @"NSRunAllSheetsAsModalPanel"]) {
         // Center the sheet on the window
         NSPoint windowCenter = NSMakePoint(NSMidX([window frame]), NSMidY([window frame]));
@@ -2868,6 +2880,7 @@ static NSApplicationActivationPolicy activationPolicy = NSApplicationActivationP
             [[NSRunLoop currentRunLoop] runMode:NSModalPanelRunLoopMode beforeDate:[NSDate distantFuture]];
         }
         [self endModalSession:session];
+        [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidEndSheetNotification object:window];
     } else {
         [window _attachSheetContextOrderFrontAndAnimate:context];
     }
@@ -2900,6 +2913,7 @@ typedef void (*endfunction_t)(id, SEL, id, NSInteger, void *);
      [[context retain] autorelease];
 
      [check _detachSheetContextAnimateAndOrderOut];
+     [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidEndSheetNotification object:check];
 
      function=[[context modalDelegate] methodForSelector:[context didEndSelector]];
 
@@ -2968,7 +2982,7 @@ static NSArray *orderBeforeHiding;
             userInfo:@{ NSWorkspaceApplicationKey : [NSRunningApplication currentApplication] }];
     }
     _isHidden=YES;
-
+    [self _pdPublishState];
 }
 
 // every app listens for this and hides unless it sent it
@@ -3004,6 +3018,79 @@ static void openItems(CFArrayRef items) {
    dispatch_async(dispatch_get_main_queue(),^{ [NSApp _openItems:list]; });
 }
 
+// the same names and bits as in NSRunningApplication.m, which reads and writes them from other processes
+#define kActiveNotification "org.puredarwin.appkit.active"
+#define kLaunchedNotification "org.puredarwin.appkit.launched"
+#define kApplicationNotification "org.puredarwin.appkit.app.%d"
+enum { PDCommandActivate=1, PDCommandHide, PDCommandUnhide, PDCommandQuit, PDCommandMask=0xFF, PDStateListening=0x100, PDStateHidden=0x200, PDStatePolicyShift=10 };
+static int stateToken=-1,activeToken=-1;
+
+// what other processes can ask about this one
+-(void)_pdPublishState {
+   if(stateToken!=-1)
+    notify_set_state(stateToken,PDStateListening|(_isHidden?PDStateHidden:0)|((uint64_t)(activationPolicy&3)<<PDStatePolicyShift));
+}
+
+// the state is the pid of the active application, 0 when none is
+-(void)_pdActivationChanged:(NSNotification *)note {
+   uint64_t active=0,own=(uint64_t)getpid();
+
+   if(activeToken==-1)
+    return;
+   notify_get_state(activeToken,&active);
+   if([[note name] isEqualToString:NSApplicationDidBecomeActiveNotification]){
+    if(active==own)
+     return;
+    notify_set_state(activeToken,own);
+   }
+   else {
+    // the next application may have come first
+    if(active!=own)
+     return;
+    notify_set_state(activeToken,0);
+   }
+   notify_post(kActiveNotification);
+}
+
+-(void)_pdListenForCommands {
+   char name[64];
+
+   snprintf(name,sizeof(name),kApplicationNotification,getpid());
+   if(notify_register_dispatch(name,&stateToken,dispatch_get_main_queue(),^(int t){
+    uint64_t state=0;
+
+    notify_get_state(t,&state);
+    // the command is taken before it is done, quitting may not come back
+    [NSApp _pdPublishState];
+    switch(state&PDCommandMask){
+     case PDCommandActivate:
+      [NSApp unhideWithoutActivation];
+      [NSApp activateIgnoringOtherApps:YES];
+      [NSApp _raiseVisibleWindows];
+      break;
+     case PDCommandHide:
+      [NSApp hide:nil];
+      break;
+     case PDCommandUnhide:
+      [NSApp unhideWithoutActivation];
+      break;
+     case PDCommandQuit:
+      [NSApp terminate:nil];
+      break;
+    }
+   })!=NOTIFY_STATUS_OK)
+    stateToken=-1;
+   [self _pdPublishState];
+
+   if(notify_register_check(kActiveNotification,&activeToken)!=NOTIFY_STATUS_OK)
+    activeToken=-1;
+   [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(_pdActivationChanged:) name:NSApplicationDidBecomeActiveNotification object:self];
+   [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(_pdActivationChanged:) name:NSApplicationDidResignActiveNotification object:self];
+   if(_isActive)
+    [self _pdActivationChanged:[NSNotification notificationWithName:NSApplicationDidBecomeActiveNotification object:self]];
+   notify_post(kLaunchedNotification);
+}
+
 -(void)_listenForOtherApplications {
    static BOOL listening;
    int token;
@@ -3011,6 +3098,7 @@ static void openItems(CFArrayRef items) {
    if(listening)
     return;
    listening=YES;
+   [self _pdListenForCommands];
    _LSListenForItems(takesItems,openItems,(CFStringRef)NSModalPanelRunLoopMode);
    notify_register_dispatch(kHideOthersNotification,&token,dispatch_get_main_queue(),^(int t){
     uint64_t sender=0;
@@ -3073,6 +3161,7 @@ static void openItems(CFArrayRef items) {
             userInfo:@{ NSWorkspaceApplicationKey : [NSRunningApplication currentApplication] }];
     }
     _isHidden=NO;
+    [self _pdPublishState];
 }
 
 -(void)stop:sender {

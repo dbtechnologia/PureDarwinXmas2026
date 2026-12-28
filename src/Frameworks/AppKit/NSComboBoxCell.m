@@ -7,6 +7,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSComboBoxCell.h>
+#import <AppKit/NSComboBox.h>
 #import <AppKit/PDControlDrawing.h>
 #import <AppKit/NSButtonCell.h>
 #import <AppKit/NSComboBoxWindow.h>
@@ -14,6 +15,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSRaise.h>
 #import <objc/runtime.h>
+
+// how a combo box and its cell ask for rows, both forms take the sender first
+@interface NSObject (PDComboBoxDataSource)
+-(NSInteger)numberOfItemsInComboBox:(NSComboBox *)comboBox;
+-comboBox:(NSComboBox *)comboBox objectValueForItemAtIndex:(NSInteger)index;
+-(NSString *)comboBox:(NSComboBox *)comboBox completedString:(NSString *)string;
+-(NSInteger)numberOfItemsInComboBoxCell:(NSComboBoxCell *)cell;
+-comboBoxCell:(NSComboBoxCell *)cell objectValueForItemAtIndex:(NSInteger)index;
+@end
 
 @implementation NSComboBoxCell
 
@@ -75,7 +85,6 @@ static char buttonCellKey;
 }
 
 -(void)dealloc {
-   [_dataSource release];
    [_objectValues release];
    [super dealloc];
 }
@@ -83,13 +92,49 @@ static char buttonCellKey;
 -copyWithZone:(NSZone *)zone {
     NSComboBoxCell *copy = [super copyWithZone:zone];
 
-    copy->_objectValues=[_objectValues copy];
+    copy->_objectValues=[_objectValues mutableCopy];
 
     return copy;
 }
 
 -dataSource {
    return _dataSource;
+}
+
+// the rows as the list shows them, from the data source or from the values kept here
+-(NSArray *)_pdRows {
+   NSMutableArray *result;
+   NSComboBox     *box=[_controlView isKindOfClass:[NSComboBox class]]?(NSComboBox *)_controlView:nil;
+   NSInteger       i,count;
+   BOOL            asksBox;
+
+   if(!_usesDataSource)
+    return _objectValues;
+   asksBox=(box!=nil && [_dataSource respondsToSelector:@selector(numberOfItemsInComboBox:)] && [_dataSource respondsToSelector:@selector(comboBox:objectValueForItemAtIndex:)]);
+   if(!asksBox && (![_dataSource respondsToSelector:@selector(numberOfItemsInComboBoxCell:)] || ![_dataSource respondsToSelector:@selector(comboBoxCell:objectValueForItemAtIndex:)]))
+    return [NSArray array];
+   count=asksBox?[_dataSource numberOfItemsInComboBox:box]:[_dataSource numberOfItemsInComboBoxCell:self];
+   result=[NSMutableArray array];
+   for(i=0;i<count;i++){
+    id value=asksBox?[_dataSource comboBox:box objectValueForItemAtIndex:i]:[_dataSource comboBoxCell:self objectValueForItemAtIndex:i];
+
+    [result addObject:value!=nil?value:@""];
+   }
+   return result;
+}
+
+// the notification, and the message a combo box delegate gets for it
+-(void)_pdPost:(NSString *)name to:(SEL)selector {
+   NSNotification *note;
+   id              delegate;
+
+   if(![_controlView isKindOfClass:[NSComboBox class]])
+    return;
+   note=[NSNotification notificationWithName:name object:_controlView];
+   [[NSNotificationCenter defaultCenter] postNotification:note];
+   delegate=[(NSComboBox *)_controlView delegate];
+   if([delegate respondsToSelector:selector])
+    [delegate performSelector:selector withObject:note];
 }
 
 -(BOOL)usesDataSource {
@@ -122,10 +167,12 @@ static char buttonCellKey;
 
 -(void)setDataSource:value {
    _dataSource=value;
+   [self noteNumberOfItemsChanged];
 }
 
 -(void)setUsesDataSource:(BOOL)value {
    _usesDataSource=value;
+   [self noteNumberOfItemsChanged];
 }
 
 -(void)setButtonBordered:(BOOL)value {
@@ -153,7 +200,7 @@ static char buttonCellKey;
 }
 
 -(NSInteger)numberOfItems {
-   return [_objectValues count];
+   return [[self _pdRows] count];
 }
 
 -(NSArray *)objectValues {
@@ -165,7 +212,7 @@ static char buttonCellKey;
 }
 
 -(NSInteger)indexOfItemWithObjectValue:(id)object {
-   return [_objectValues indexOfObjectIdenticalTo:object];
+   return [_objectValues indexOfObject:object];
 }
 
 -(void)addItemWithObjectValue:(id)object {
@@ -199,7 +246,8 @@ static char buttonCellKey;
 }
 
 -(NSInteger)indexOfSelectedItem {
-   NSInteger index = [_objectValues indexOfObject:[self objectValue]];
+   NSUInteger index = [self objectValue]!=nil?[[self _pdRows] indexOfObject:[self objectValue]]:NSNotFound;
+
    return (index != NSNotFound)?index:-1;
 }
 
@@ -214,10 +262,13 @@ static char buttonCellKey;
 }
 
 -(void)selectItemAtIndex:(NSInteger)index {
-    if (index < 0 || index >= [_objectValues count])
+    NSArray *rows=[self _pdRows];
+
+    if (index < 0 || index >= (NSInteger)[rows count] || index == [self indexOfSelectedItem])
         return;
 
-    [self setObjectValue:[_objectValues objectAtIndex:index]];
+    [self setObjectValue:[rows objectAtIndex:index]];
+    [self _pdPost:NSComboBoxSelectionDidChangeNotification to:@selector(comboBoxSelectionDidChange:)];
 }
 
 -(void)selectItemWithObjectValue:value {
@@ -231,40 +282,50 @@ static char buttonCellKey;
 }
 
 -(void)deselectItemAtIndex:(NSInteger)index {
-   NSUnimplementedMethod();
+   if(index<0 || index!=[self indexOfSelectedItem])
+    return;
+
+   [self setObjectValue:nil];
+   [self _pdPost:NSComboBoxSelectionDidChangeNotification to:@selector(comboBoxSelectionDidChange:)];
 }
 
+// the list is as tall as its rows and only exists while it is open, so there is nothing to scroll
 -(void)scrollItemAtIndexToTop:(NSInteger)index {
-   NSUnimplementedMethod();
 }
 
 -(void)scrollItemAtIndexToVisible:(NSInteger)index {
-   NSUnimplementedMethod();
 }
 
 -(void)noteNumberOfItemsChanged {
-   NSUnimplementedMethod();
+   _buttonEnabled=([self numberOfItems]>0)?YES:NO;
+   [_controlView setNeedsDisplay:YES];
 }
 
 -(void)reloadData {
-   NSUnimplementedMethod();
+   [self noteNumberOfItemsChanged];
 }
 
 - (NSString *)completedString:(NSString *)string {
-    NSInteger i, count = [_objectValues count];
-    
-    if (_usesDataSource == YES)		// not supported yet, well...
+    NSArray  *rows;
+    NSInteger i, count;
+
+    if (_usesDataSource == YES) {
         if ([_dataSource respondsToSelector:@selector(comboBoxCell:completedString:)] == YES)
             return [_dataSource comboBoxCell:self completedString:string];
+        if ([_controlView isKindOfClass:[NSComboBox class]] && [_dataSource respondsToSelector:@selector(comboBox:completedString:)])
+            return [_dataSource comboBox:(NSComboBox *)_controlView completedString:string];
+    }
+
+    rows = [self _pdRows];
+    count = [rows count];
 
     for (i = 0; i < count; ++i) {
         NSString *stringValue;
 
-//        NSLog(@"checking %@",  [_objectValues objectAtIndex:i]);
-        if ([[_objectValues objectAtIndex:i] isKindOfClass:[NSString class]])
-            stringValue = [_objectValues objectAtIndex:i];
+        if ([[rows objectAtIndex:i] isKindOfClass:[NSString class]])
+            stringValue = [rows objectAtIndex:i];
         else
-            stringValue = [[_objectValues objectAtIndex:i] stringValue];
+            stringValue = [[rows objectAtIndex:i] description];
         
         if ([stringValue hasPrefix:string])
             return stringValue;
@@ -291,10 +352,14 @@ static char buttonCellKey;
    NSPoint           origin=[controlView bounds].origin;
    NSSize            size=[self cellSize];
    NSPoint           check=[controlView convertPoint:[event locationInWindow] fromView:nil];
-   NSUInteger          selectedIndex = [_objectValues indexOfObject:[self objectValue]];
+   NSArray          *rows;
+   NSUInteger        selectedIndex, previousIndex;
 
-   if([_objectValues count]==0)
+   _controlView=controlView;
+   rows=[self _pdRows];
+   if([rows count]==0)
     return NO;
+   selectedIndex=previousIndex=[self objectValue]!=nil?[rows indexOfObject:[self objectValue]]:NSNotFound;
 
    if(!NSMouseInRect(check,[self buttonRectForBounds:cellFrame],[controlView isFlipped]))
     return NO;
@@ -306,21 +371,25 @@ static char buttonCellKey;
 
    window=[[NSComboBoxWindow alloc] initWithFrame:(NSRect){origin,size}];
 
-   [window setObjectArray:_objectValues];
+   [window setObjectArray:rows];
    [window setSelectedIndex:selectedIndex];
    if([self font] != nil)
       [window setFont:[self font]];
 
+   [self _pdPost:NSComboBoxWillPopUpNotification to:@selector(comboBoxWillPopUp:)];
    _buttonPressed=YES;
    [window makeKeyAndOrderFront:self];
    selectedIndex = [window runTrackingWithEvent:event];
+   [self _pdPost:NSComboBoxWillDismissNotification to:@selector(comboBoxWillDismiss:)];
    [window close]; // release when closed=YES
    _buttonPressed=NO;
 
-   if (selectedIndex != NSNotFound)
+   if (selectedIndex != NSNotFound && selectedIndex < [rows count])
    {
+      if (selectedIndex != previousIndex)
+         [self _pdPost:NSComboBoxSelectionIsChangingNotification to:@selector(comboBoxSelectionIsChanging:)];
       NSTextView *editor = [controlView currentEditor];
-      NSObject   *object = [_objectValues objectAtIndex:selectedIndex];
+      NSObject   *object = [rows objectAtIndex:selectedIndex];
       if (editor && object)
       {
          NSString           *string = nil;
@@ -351,9 +420,13 @@ static char buttonCellKey;
 
          [editor setSelectedRange:NSMakeRange(0, [[editor string] length])];
          [self endEditing:editor];
-         if (_sendsActionOnEndEditing)
-            [(NSControl *)controlView sendAction:[(NSControl *)controlView action] to:[(NSControl *)controlView target]];
       }
+      else
+         [self setObjectValue:object];
+      if (selectedIndex != previousIndex)
+         [self _pdPost:NSComboBoxSelectionDidChangeNotification to:@selector(comboBoxSelectionDidChange:)];
+      if (editor == nil || _sendsActionOnEndEditing)
+         [(NSControl *)controlView sendAction:[(NSControl *)controlView action] to:[(NSControl *)controlView target]];
    }
 
    return YES;

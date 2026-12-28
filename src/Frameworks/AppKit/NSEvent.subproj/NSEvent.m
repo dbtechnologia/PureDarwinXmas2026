@@ -117,15 +117,6 @@ static uint8_t pressedKeys[16];
    return [[NSDisplay currentDisplay] doubleClickInterval];
 }
 
-// macOS defaults, there is no keyboard preference pane to change them
-+(NSTimeInterval)keyRepeatDelay {
-   return 0.5;
-}
-
-+(NSTimeInterval)keyRepeatInterval {
-   return 0.083;
-}
-
 +(NSPoint)mouseLocation {
    return [[NSDisplay currentDisplay] mouseLocation];
 }

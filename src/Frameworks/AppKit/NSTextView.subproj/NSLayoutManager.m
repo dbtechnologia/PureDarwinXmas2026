@@ -1771,6 +1771,9 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
 
         frame.origin=point;
         frame.size=[cell cellSize];
+        // the point is on the baseline, and down is up in a text view
+        if([[NSGraphicsContext currentContext] isFlipped])
+                frame.origin.y-=frame.size.height;
 
         NSTextView *textView=[self textViewForBeginningOfSelection];
 

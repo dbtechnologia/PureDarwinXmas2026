@@ -2,6 +2,7 @@
    licence that accompanies the rest of this framework. */
 
 #import <AppKit/NSInterfaceTheme.h>
+#import <AppKit/NSColorList.h>
 #import <AppKit/NSInterfacePart.h>
 #import <AppKit/NSInterfacePartFill.h>
 #import <AppKit/NSInterfacePartGradient.h>
@@ -799,6 +800,7 @@ static void refont(NSView *view, NSString *plain, NSString *bold)
         [[[window contentView] superview] setNeedsDisplay:YES];
         [window display];
     }
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSSystemColorsDidChangeNotification object:nil];
 }
 
 + (void)setCurrentTheme:(NSInterfaceTheme *)theme

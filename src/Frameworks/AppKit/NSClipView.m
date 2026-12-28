@@ -180,8 +180,12 @@ static BOOL collectOverlays(NSClipView *self,NSRect *rects,int *count,int max) {
 }
 
 -(NSRect)documentRect {
-   NSUnimplementedMethod();
-   return NSMakeRect(0,0,0,0);
+   NSRect result=[_docView frame];
+
+   // at least what is visible, a short document leaves the rest empty
+   result.size.width=MAX(result.size.width,_bounds.size.width);
+   result.size.height=MAX(result.size.height,_bounds.size.height);
+   return result;
 }
 
 -(NSRect)documentVisibleRect {

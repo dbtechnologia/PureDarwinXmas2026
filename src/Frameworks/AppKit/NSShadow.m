@@ -31,12 +31,22 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -initWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
-   return self;
+   if([coder allowsKeyedCoding]){
+    _offset=NSMakeSize([coder decodeDoubleForKey:@"NSShadowHoriz"],[coder decodeDoubleForKey:@"NSShadowVert"]);
+    _blurRadius=[coder decodeDoubleForKey:@"NSShadowBlurRadius"];
+    _color=[[coder decodeObjectForKey:@"NSShadowColor"] retain];
+    return self;
+   }
+   return [self init];
 }
 
 -(void)encodeWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+   if(![coder allowsKeyedCoding])
+    return;
+   [coder encodeDouble:_offset.width forKey:@"NSShadowHoriz"];
+   [coder encodeDouble:_offset.height forKey:@"NSShadowVert"];
+   [coder encodeDouble:_blurRadius forKey:@"NSShadowBlurRadius"];
+   [coder encodeObject:_color forKey:@"NSShadowColor"];
 }
 
 -copyWithZone:(NSZone *)zone {

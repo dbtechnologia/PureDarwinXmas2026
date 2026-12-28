@@ -433,8 +433,19 @@ static NSString *typeNameForInfo(NSDictionary *info) {
 } 
 
 -(BOOL)reopenDocumentForURL:(NSURL *)url withContentsOfURL:(NSURL *)contentsUL error:(NSError **)error {
-   NSUnimplementedMethod();
-   return 0;
+   NSString   *extension=[[(url!=nil?url:contentsUL) path] pathExtension];
+   NSDocument *document=[self makeDocumentForURL:url withContentsOfURL:contentsUL ofType:[self typeFromFileExtension:extension] error:error];
+
+   if(document==nil)
+    return NO;
+   if(contentsUL!=nil && ![contentsUL isEqual:url]){
+    [document setAutosavedContentsFileURL:contentsUL];
+    [document updateChangeCount:NSChangeReadOtherContents];
+   }
+   [self addDocument:document];
+   [document makeWindowControllers];
+   [document showWindows];
+   return YES;
 }
 
 -(void)_closeDocumentsStartingWith:(NSDocument *)document 
@@ -480,7 +491,34 @@ static NSString *typeNameForInfo(NSDictionary *info) {
 }
 
 -(void)reviewUnsavedDocumentsWithAlertTitle:(NSString *)title cancellable:(BOOL)cancellable delegate:delegate didReviewAllSelector:(SEL)selector info:(void *)info {
-   NSUnimplementedMethod();
+   NSInteger edited=0;
+   BOOL      close=YES;
+
+   for(NSDocument *document in _documents)
+    if([document isDocumentEdited])
+     edited++;
+
+   // one document asks for itself, more of them are asked about together first
+   if(edited>1){
+    NSBundle  *bundle=[NSBundle bundleForClass:[NSDocumentController class]];
+    NSInteger  result=NSRunAlertPanel(title,
+     NSLocalizedStringFromTableInBundle(@"There are %ld documents with unsaved changes. Do you want to review these changes?",nil,bundle,@""),
+     NSLocalizedStringFromTableInBundle(@"Review Changes",nil,bundle,@""),
+     NSLocalizedStringFromTableInBundle(@"Discard Changes",nil,bundle,@""),
+     cancellable?NSLocalizedStringFromTableInBundle(@"Cancel",nil,bundle,@""):nil,(long)edited);
+
+    if(result==NSAlertDefaultReturn){
+     [self closeAllDocumentsWithDelegate:delegate didCloseAllSelector:selector contextInfo:info];
+     return;
+    }
+    close=(result==NSAlertAlternateReturn);
+   }
+   else if(edited==1){
+    [self closeAllDocumentsWithDelegate:delegate didCloseAllSelector:selector contextInfo:info];
+    return;
+   }
+   if(selector!=NULL && [delegate respondsToSelector:selector])
+    ((void (*)(id,SEL,id,BOOL,void *))[delegate methodForSelector:selector])(delegate,selector,self,close,info);
 }
 
 -(NSError *)willPresentError:(NSError *)error {
@@ -736,14 +774,23 @@ static BOOL actionIsDocumentController(SEL selector){
    return (document!=nil)?YES:NO;
 }
 
+// the alerts and panels are modal here, so the answer is in when the call returns
+-(void)_documentController:(NSDocumentController *)controller didFinish:(BOOL)finished contextInfo:(void *)info {
+   *(BOOL *)info=finished;
+}
+
 -(BOOL)closeAllDocuments {
-   NSUnimplementedMethod();
-   return NO;
+   BOOL closed=NO;
+
+   [self closeAllDocumentsWithDelegate:self didCloseAllSelector:@selector(_documentController:didFinish:contextInfo:) contextInfo:&closed];
+   return closed;
 }
 
 -(BOOL)reviewUnsavedDocumentsWithAlertTitle:(NSString *)title cancellable:(BOOL)cancellable {
-   NSUnimplementedMethod();
-   return 0;
+   BOOL reviewed=NO;
+
+   [self reviewUnsavedDocumentsWithAlertTitle:title cancellable:cancellable delegate:self didReviewAllSelector:@selector(_documentController:didFinish:contextInfo:) info:&reviewed];
+   return reviewed;
 }
 
 @end

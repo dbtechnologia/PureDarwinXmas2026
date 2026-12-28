@@ -8,9 +8,13 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSImageView.h>
+#import <objc/runtime.h>
+#import <AppKit/NSPasteboard.h>
 #import <AppKit/NSImageCell.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSRaise.h>
+
+static char cutCopyPasteKey;
 
 @implementation NSImageView
 
@@ -35,8 +39,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(BOOL)allowsCutCopyPaste {
-   // Because cut, copy, paste isn't implemented yet ...
-   return NO;
+   return [objc_getAssociatedObject(self,&cutCopyPasteKey) boolValue];
 }
 
 -(BOOL)animates {
@@ -70,13 +73,42 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)setAllowsCutCopyPaste:(BOOL)allow {
-   if(allow!=NO)
-    NSUnimplementedMethod();
+   objc_setAssociatedObject(self,&cutCopyPasteKey,[NSNumber numberWithBool:allow],OBJC_ASSOCIATION_RETAIN);
 }
 
+-(void)copy:sender {
+   NSData *tiff=[self allowsCutCopyPaste]?[[self image] TIFFRepresentation]:nil;
+
+   if(tiff!=nil){
+    NSPasteboard *pasteboard=[NSPasteboard generalPasteboard];
+
+    [pasteboard declareTypes:[NSArray arrayWithObject:NSTIFFPboardType] owner:nil];
+    [pasteboard setData:tiff forType:NSTIFFPboardType];
+   }
+}
+
+-(void)cut:sender {
+   if([self allowsCutCopyPaste] && [self isEditable] && [self image]!=nil){
+    [self copy:sender];
+    [self setImage:nil];
+    [self sendAction:[self action] to:[self target]];
+   }
+}
+
+-(void)paste:sender {
+   NSImage *image;
+
+   if(![self allowsCutCopyPaste] || ![self isEditable])
+    return;
+   image=[[[NSImage alloc] initWithPasteboard:[NSPasteboard generalPasteboard]] autorelease];
+   if(image!=nil){
+    [self setImage:image];
+    [self sendAction:[self action] to:[self target]];
+   }
+}
+
+// animations are not played yet
 -(void)setAnimates:(BOOL)flag {
-   if(flag!=NO)
-    ;// NSUnimplementedMethod(); ignore until implemented
 }
 
 -(void)setEditable:(BOOL)flag {

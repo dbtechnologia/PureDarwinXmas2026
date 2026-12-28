@@ -7,6 +7,8 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSFontManager.h>
+#import <AppKit/NSAttributedString.h>
+#import <Foundation/NSUserDefaults.h>
 #import <AppKit/NSFontPanel.h>
 #import <AppKit/NSFont.h>
 #import <AppKit/NSFontFamily.h>
@@ -81,28 +83,64 @@ static Class _fontPanelFactory;
     return _currentFontAction;
 }
 
+// name to font names, in the preferences of the application
+-(NSDictionary *)_pdCollections {
+   NSDictionary *result=[[NSUserDefaults standardUserDefaults] dictionaryForKey:@"NSFontCollections"];
+
+   return result!=nil?result:[NSDictionary dictionary];
+}
+
+-(void)_pdSetFonts:(NSArray *)names ofCollection:(NSString *)name {
+   NSMutableDictionary *collections=[[[self _pdCollections] mutableCopy] autorelease];
+
+   if(names!=nil)
+    [collections setObject:names forKey:name];
+   else
+    [collections removeObjectForKey:name];
+   [[NSUserDefaults standardUserDefaults] setObject:collections forKey:@"NSFontCollections"];
+}
+
 -(NSArray *)collectionNames {
-   NSUnimplementedMethod();
-   return nil;
+   return [[[self _pdCollections] allKeys] sortedArrayUsingSelector:@selector(compare:)];
 }
 
 -(BOOL)addCollection:(NSString *)name options:(NSInteger)options {
-   NSUnimplementedMethod();
-   return 0;
+   if([name length]==0 || [[self _pdCollections] objectForKey:name]!=nil)
+    return NO;
+   [self _pdSetFonts:[NSArray array] ofCollection:name];
+   return YES;
 }
 
 -(void)addFontDescriptors:(NSArray *)descriptors toCollection:(NSString *)name {
-   NSUnimplementedMethod();
+   NSArray        *old=[[self _pdCollections] objectForKey:name];
+   NSMutableArray *names;
+
+   if(old==nil)
+    return;
+   names=[[old mutableCopy] autorelease];
+   for(NSFontDescriptor *descriptor in descriptors){
+    NSString *font=[[descriptor fontAttributes] objectForKey:NSFontNameAttribute];
+
+    if(font!=nil && ![names containsObject:font])
+     [names addObject:font];
+   }
+   [self _pdSetFonts:names ofCollection:name];
 }
 
 -(BOOL)removeCollection:(NSString *)name {
-   NSUnimplementedMethod();
-   return 0;
+   if(name==nil || [[self _pdCollections] objectForKey:name]==nil)
+    return NO;
+   [self _pdSetFonts:nil ofCollection:name];
+   return YES;
 }
 
 -(NSArray *)fontDescriptorsInCollection:(NSString *)name {
-   NSUnimplementedMethod();
-   return nil;
+   NSArray        *names=name!=nil?[[self _pdCollections] objectForKey:name]:nil;
+   NSMutableArray *result=[NSMutableArray array];
+
+   for(NSString *font in names)
+    [result addObject:[NSFontDescriptor fontDescriptorWithFontAttributes:[NSDictionary dictionaryWithObject:font forKey:NSFontNameAttribute]]];
+   return names!=nil?result:nil;
 }
 
 -(NSArray *)availableFonts {
@@ -202,8 +240,7 @@ static NSString *aliasFamily(NSString *familyName) {
 }
 
 -(NSArray *)availableFontNamesMatchingFontDescriptor:(NSFontDescriptor *)descriptor {
-   NSUnimplementedMethod();
-   return nil;
+   return [[descriptor matchingFontDescriptorsWithMandatoryKeys:nil] valueForKeyPath:@"fontAttributes.NSFontNameAttribute"];
 }
 
 -(NSArray *)availableFontNamesWithTraits:(NSFontTraitMask)traits {
@@ -322,8 +359,7 @@ static CGFloat weightFromScale(NSInteger scale) {
 }
 
 -(BOOL)isEnabled {
-   NSUnimplementedMethod();
-   return 0;
+   return _panel==nil || [_panel isEnabled];
 }
 
 -(BOOL)isMultiple {
@@ -539,8 +575,16 @@ static CGFloat weightFromScale(NSInteger scale) {
 }
 
 -(NSDictionary *)convertAttributes:(NSDictionary *)attributes {
-   NSUnimplementedMethod();
-   return nil;
+   NSFont              *font=[attributes objectForKey:NSFontAttributeName];
+   NSMutableDictionary *result;
+
+   if(font==nil)
+    return attributes;
+   result=[[attributes mutableCopy] autorelease];
+   font=[self convertFont:font];
+   if(font!=nil)
+    [result setObject:font forKey:NSFontAttributeName];
+   return result;
 }
 
 -(void)addFontTrait:sender {
@@ -581,8 +625,8 @@ static CGFloat weightFromScale(NSInteger scale) {
    [[NSFontPanel sharedFontPanel] orderFront:sender];
 }
 
+// there is no styles panel
 -(void)orderFrontStylesPanel:sender {
-   NSUnimplementedMethod();
 }
 
 #pragma mark -

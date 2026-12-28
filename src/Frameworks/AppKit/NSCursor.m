@@ -212,7 +212,14 @@ static NSMutableArray *_cursorStack=nil;
 }
 
 -(void)encodeWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+   if(![coder allowsKeyedCoding])
+    return;
+   if(self==[NSCursor pointingHandCursor])
+    [coder encodeInteger:13 forKey:@"NSCursorType"];
+   else if(_image!=nil){
+    [coder encodeObject:_image forKey:@"NSImage"];
+    [coder encodePoint:_hotSpot forKey:@"NSHotSpot"];
+   }
 }
 
 -initWithName:(NSString *)name {
@@ -469,11 +476,13 @@ static BOOL pdHiddenUntilMouseMoves;
 }
 
 -(void)mouseEntered:(NSEvent *)event {
-   NSUnimplementedMethod();
+   if(_isSetOnMouseEntered)
+    [self set];
 }
 
 -(void)mouseExited:(NSEvent *)event {
-   NSUnimplementedMethod();
+   if(_isSetOnMouseExited)
+    [self set];
 }
 
 -(void)pop {

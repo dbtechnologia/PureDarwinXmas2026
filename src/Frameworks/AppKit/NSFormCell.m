@@ -48,7 +48,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -initTextCell:(NSString *)value {
    [super initTextCell:value];
-   NSUnimplementedMethod();
+   _titleCell=[[NSTextFieldCell alloc] initTextCell:value];
+   [super setStringValue:@""];
+   _titleWidth=ceil([[_titleCell attributedStringValue] size].width)+4;
    return self;
 }
 

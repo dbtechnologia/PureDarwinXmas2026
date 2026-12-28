@@ -7,6 +7,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <sys/param.h>
+#import <objc/runtime.h>
 #import <AppKit/NSMatrix.h>
 #import <AppKit/NSCell.h>
 #import <AppKit/NSFont.h>
@@ -18,6 +19,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSKeyedArchiver.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/PDControlDrawing.h>
+
+static char cellToolTipKey;
 
 @implementation NSMatrix
 
@@ -315,8 +318,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSString *)toolTipForCell:(NSCell *)cell {
-   NSUnimplementedMethod();
-   return nil;
+   return cell!=nil?objc_getAssociatedObject(cell,&cellToolTipKey):nil;
 }
 
 -keyCell {
@@ -556,6 +558,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)setToolTip:(NSString *)tip forCell:(NSCell *)cell {
+   if(cell!=nil)
+    objc_setAssociatedObject(cell,&cellToolTipKey,tip,OBJC_ASSOCIATION_COPY);
 }
 
 -(void)setKeyCell:cell {

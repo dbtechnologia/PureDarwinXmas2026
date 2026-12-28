@@ -31,8 +31,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -copyWithZone:(NSZone *)zone {
-   NSUnimplementedMethod();
-   return nil;
+   // the views come from the nib again, ones that were made in code are not copied
+   NSCollectionViewItem *result=[[[self class] allocWithZone:zone] initWithNibName:[self nibName] bundle:[self nibBundle]];
+
+   [result setRepresentedObject:[self representedObject]];
+   return result;
 }
 
 -(NSCollectionView *)collectionView {

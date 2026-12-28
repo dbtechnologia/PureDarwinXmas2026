@@ -27,6 +27,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -initWithData:(NSData *)data {
    _data=[data retain];
+   _size=[self boundingBox].size;
    return self;
 }
 
@@ -40,8 +41,19 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSRect)boundingBox {
-   NSUnimplementedMethod();
-   return NSMakeRect(0,0,0,0);
+   // the header is text, "(atend)" puts the values in the last lines
+   NSString  *text=[[[NSString alloc] initWithData:_data encoding:NSISOLatin1StringEncoding] autorelease];
+   NSRange    found=[text rangeOfString:@"%%BoundingBox:"];
+   NSScanner *scanner;
+   double     left,bottom,right,top;
+
+   while(found.length>0){
+    scanner=[NSScanner scannerWithString:[text substringWithRange:NSMakeRange(NSMaxRange(found),MIN([text length]-NSMaxRange(found),(NSUInteger)80))]];
+    if([scanner scanDouble:&left] && [scanner scanDouble:&bottom] && [scanner scanDouble:&right] && [scanner scanDouble:&top])
+     return NSMakeRect(left,bottom,right-left,top-bottom);
+    found=[text rangeOfString:@"%%BoundingBox:" options:0 range:NSMakeRange(NSMaxRange(found),[text length]-NSMaxRange(found))];
+   }
+   return NSZeroRect;
 }
 
 -(void)prepareGState {
@@ -50,7 +62,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(BOOL)draw {
    [self prepareGState];
-   NSUnimplementedMethod();
+   // there is no PostScript interpreter
    return NO;
 }
 

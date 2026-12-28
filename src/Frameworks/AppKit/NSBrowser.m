@@ -498,7 +498,31 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)setPath:(NSString *)path {
-   NSUnimplementedMethod();
+   NSArray   *parts=[path componentsSeparatedByString:@"/"];
+   NSInteger  column=0;
+
+   if([_matrices count]==0 || [path hasPrefix:@"/"] || [path length]==0)
+    [self loadColumnZero];
+   else
+    column=MAX([self selectedColumn],0);
+
+   for(NSString *part in parts){
+    NSMatrix *matrix;
+    NSInteger row,count;
+
+    if([part length]==0)
+     continue;
+    if(column>=[_matrices count])
+     return;
+    matrix=[self matrixInColumn:column];
+    count=[matrix numberOfRows];
+    for(row=0;row<count;row++)
+     if([[[matrix cellAtRow:row column:0] stringValue] isEqualToString:part])
+      break;
+    if(row==count)
+     return;
+    [self selectRow:row inColumn:column++];
+   }
 }
 
 -(BOOL)sendAction {
@@ -634,7 +658,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)addColumn {
-   NSUnimplementedMethod();
+   [self reloadColumn:[_matrices count]];
 }
 
 -(void)setLastColumn:(NSInteger)column {

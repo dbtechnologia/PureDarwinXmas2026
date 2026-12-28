@@ -7,6 +7,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/PDControlDrawing.h>
+#import <math.h>
 #import <AppKit/NSTableHeaderView.h>
 #import <AppKit/NSTableView.h>
 #import <AppKit/NSTableColumn.h>
@@ -30,6 +31,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSFont.h>
 #import <AppKit/NSTableHeaderCell.h>
 
+// a drag blocks its run loop, so one header at a time has a column in the air
+static NSTableHeaderView *dragView=nil;
+static NSInteger          dragColumn=-1;
+static CGFloat            dragDistance=0;
+
 @implementation NSTableHeaderView
 
 -initWithCoder:(NSCoder *)coder {
@@ -51,13 +57,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSInteger)draggedColumn {
-    NSUnimplementedMethod();
-    return -1;
+    return dragView==self?dragColumn:-1;
 }
 
 -(CGFloat)draggedDistance {
-    NSUnimplementedMethod();
-    return -1;
+    return dragView==self?dragDistance:0;
 }
 
 -(void)setTableView:(NSTableView *)tableView {
@@ -147,6 +151,46 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return rect;
 }
 
+// follows the mouse from a press on a title, NO when it let go without moving a column
+-(BOOL)_pdDragColumn:(NSInteger)column fromEvent:(NSEvent *)event {
+    CGFloat startX = [self convertPoint:[event locationInWindow] fromView:nil].x;
+    CGFloat grab = startX - NSMinX([self headerRectOfColumn:column]);
+    BOOL    dragged = NO;
+
+    while ((event = [[self window] nextEventMatchingMask:NSLeftMouseUpMask|NSLeftMouseDraggedMask]) != nil && [event type] != NSLeftMouseUp) {
+        CGFloat   x = [self convertPoint:[event locationInWindow] fromView:nil].x;
+        NSInteger other;
+
+        if (!dragged && fabs(x - startX) < 4)
+            continue;
+        dragged = YES;
+        dragView = self;
+        dragColumn = column;
+        // past the middle of a neighbour the two change places
+        for (other = column - 1; other <= column + 1; other += 2) {
+            NSRect rect;
+
+            if (other < 0 || other >= [[_tableView tableColumns] count])
+                continue;
+            rect = [self headerRectOfColumn:other];
+            if ((other < column && x < NSMidX(rect)) || (other > column && x > NSMidX(rect))) {
+                [_tableView moveColumn:column toColumn:other];
+                dragColumn = column = other;
+                break;
+            }
+        }
+        dragDistance = x - grab - NSMinX([self headerRectOfColumn:column]);
+        [self setNeedsDisplay:YES];
+        [_tableView setNeedsDisplay:YES];
+    }
+    dragView = nil;
+    dragColumn = -1;
+    dragDistance = 0;
+    if (dragged)
+        [[self window] invalidateCursorRectsForView:self];
+    return dragged;
+}
+
 -(void)mouseDown:(NSEvent *)theEvent {
     NSPoint location = [self convertPoint:[theEvent locationInWindow] fromView:nil];
     NSInteger clickedColumn = [self columnAtPoint:location];
@@ -211,6 +255,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         }
     }
 	
+    if ([_tableView allowsColumnReordering] && [self _pdDragColumn:clickedColumn fromEvent:theEvent])
+        return;
+
     if ([[_tableView delegate] respondsToSelector:@selector(tableView:didClickTableColumn:)] || [[_tableView delegate] respondsToSelector:@selector(outlineView:didClickTableColumn:)])
         [_tableView _tellClickedColumn:[[_tableView tableColumns] objectAtIndex:clickedColumn]];
 

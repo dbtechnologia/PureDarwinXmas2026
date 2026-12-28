@@ -6,6 +6,9 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSFontDescriptor.h>
+#import <Foundation/NSSet.h>
+#import <AppKit/NSFont.h>
+#import <AppKit/NSFontManager.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSValue.h>
@@ -153,14 +156,43 @@ NSString * const NSFontSlantTrait = @"NSFontSlantTrait";
    return [[self class] fontDescriptorWithFontAttributes:copy];
 }
 
+// one descriptor for each installed font that has the values this one gives for the keys, all of its keys when there are none
 -(NSArray *)matchingFontDescriptorsWithMandatoryKeys:(NSSet *)keys {
-   NSUnimplementedMethod();
-   return nil;
+   NSFontManager  *manager=[NSFontManager sharedFontManager];
+   NSMutableArray *result=[NSMutableArray array];
+   NSString       *name=[_attributes objectForKey:NSFontNameAttribute];
+   NSString       *wantedFamily=[_attributes objectForKey:NSFontFamilyAttribute],*wantedFace=[_attributes objectForKey:NSFontFaceAttribute];
+   NSFontSymbolicTraits wantedTraits=[self symbolicTraits]&(NSFontItalicTrait|NSFontBoldTrait);
+   BOOL            checksTraits=[_attributes objectForKey:NSFontTraitsAttribute]!=nil;
+   NSArray        *families;
+
+#define CHECKED(key) ([keys count]==0 || [keys containsObject:key])
+   if(!CHECKED(NSFontNameAttribute)) name=nil;
+   if(!CHECKED(NSFontFamilyAttribute)) wantedFamily=nil;
+   if(!CHECKED(NSFontFaceAttribute)) wantedFace=nil;
+   if(!CHECKED(NSFontTraitsAttribute)) checksTraits=NO;
+#undef CHECKED
+   families=wantedFamily!=nil?[NSArray arrayWithObject:wantedFamily]:[manager availableFontFamilies];
+   for(NSString *family in families)
+    for(NSArray *member in [manager availableMembersOfFontFamily:family]){
+     NSString             *face=[member objectAtIndex:1];
+     NSFontTraitMask       mask=[[member objectAtIndex:3] unsignedIntegerValue];
+     NSFontSymbolicTraits  traits=((mask&NSItalicFontMask)?NSFontItalicTrait:0)|((mask&NSBoldFontMask)?NSFontBoldTrait:0);
+     NSMutableDictionary  *attributes;
+
+     if((name!=nil && ![name isEqualToString:[member objectAtIndex:0]]) || (wantedFace!=nil && ![wantedFace isEqualToString:face]) || (checksTraits && traits!=wantedTraits))
+      continue;
+     attributes=[NSMutableDictionary dictionaryWithObjectsAndKeys:[member objectAtIndex:0],NSFontNameAttribute,family,NSFontFamilyAttribute,face,NSFontFaceAttribute,
+      [NSDictionary dictionaryWithObject:[NSNumber numberWithUnsignedInt:traits] forKey:NSFontSymbolicTrait],NSFontTraitsAttribute,nil];
+     if([_attributes objectForKey:NSFontSizeAttribute]!=nil)
+      [attributes setObject:[_attributes objectForKey:NSFontSizeAttribute] forKey:NSFontSizeAttribute];
+     [result addObject:[[self class] fontDescriptorWithFontAttributes:attributes]];
+    }
+   return result;
 }
 
 -(NSFontDescriptor *)matchingFontDescriptorWithMandatoryKeys:(NSSet *)keys {
-   NSUnimplementedMethod();
-   return nil;
+   return [[self matchingFontDescriptorsWithMandatoryKeys:keys] firstObject];
 }
 
 @end

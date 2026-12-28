@@ -216,11 +216,26 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    }
 }
 
--(void)makeNextSegmentKey {
-   NSUnimplementedMethod();
+// the segment the keyboard is on is the selected one, there is no other mark for it
+-(void)_pdSelectSegmentBy:(NSInteger)step {
+   NSInteger count=[self segmentCount],index=[self selectedSegment];
+
+   if(index<0 || index>=count)
+    index=step>0?-1:count;
+   for(index+=step;index>=0 && index<count;index+=step)
+    if([self isEnabledForSegment:index]){
+     [self setSelectedSegment:index];
+     [[self controlView] setNeedsDisplay:YES];
+     return;
+    }
 }
+
+-(void)makeNextSegmentKey {
+   [self _pdSelectSegmentBy:1];
+}
+
 -(void)makePreviousSegmentKey {
-   NSUnimplementedMethod();
+   [self _pdSelectSegmentBy:-1];
 }
 
 -(void)setFont:(NSFont *)font {
