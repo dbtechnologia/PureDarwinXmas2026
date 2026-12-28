@@ -3,6 +3,7 @@
 
 #include <AudioToolbox/AudioToolbox.h>
 #include "PDAudioCodec.h"
+#include "PDSound.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -202,6 +203,11 @@ static OSStatus formatProperty(AudioFormatPropertyID id, UInt32 specSize, const 
             *(UInt32 *)out = tag;
         return noErr;
     }
+    case kPDAudioFormatProperty_SoundPlayer:
+        *size = sizeof(kPDSoundPlayer);
+        if (out)
+            memcpy(out, &kPDSoundPlayer, sizeof(kPDSoundPlayer));
+        return noErr;
     }
     return kAudioFormatUnsupportedPropertyError;
 }
