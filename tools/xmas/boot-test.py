@@ -248,9 +248,9 @@ def main():
     if up and a.stall:
         stalled = len(m.text())
         # 512 bytes a second: the read after the next one gets no answer until the limit goes away. A limit on
-        # the number of reads only makes each take a second, and the driver waits 5
+        # the number of reads only makes each take a second. The drivers wait 8 seconds for a read and 20 for a write
         m.hmp('block_set_io_throttle system 512 0 0 0 0 0')
-        threading.Timer(13, lambda: m.hmp('block_set_io_throttle system 0 0 0 0 0 0')).start()
+        threading.Timer(32, lambda: m.hmp('block_set_io_throttle system 0 0 0 0 0 0')).start()
         # what is read may be in memory already, what is written and synced has to reach the disk
         print('disk before:', m.moved(), flush=True)
         ok = m.run('cd && dd if=/dev/urandom of=stall bs=1048576 count=32 && cksum stall && sync && cksum stall; '
