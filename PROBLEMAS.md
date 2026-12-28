@@ -33,6 +33,12 @@ Como anotar:
 | [SOM-1](#som-1-o-sistema-não-toca-sons-de-aviso) | O sistema não toca sons de aviso | Só compilado |
 | [WIFI-1](#wifi-1-aplicativos-não-veem-o-wi-fi) | Aplicativos não veem o Wi-Fi | Só compilado, falta o Dell |
 | [APP-5](#app-5-a-checagem-framework-stubs-acusa-diferença) | A checagem `framework-stubs` acusa diferença | Resolvido |
+| [DESK-1](#desk-1-as-janelas-de-senha-recusam-a-senha-certa-e-não-fecham) | As janelas de senha recusam a senha certa e não fecham | Resolvido no emulador |
+| [DESK-2](#desk-2-cancelar-uma-cópia-deixa-arquivos-pela-metade) | Cancelar uma cópia deixa arquivos pela metade | Resolvido no emulador ao cancelar a senha, o resto só compilado |
+| [DESK-3](#desk-3-uma-pasta-aberta-por-outro-programa-não-aparece-no-finder) | Uma pasta aberta por outro programa não aparece no Finder | Resolvido no emulador |
+| [DESK-4](#desk-4-o-botão-direito-não-abre-menu-em-boa-parte-do-sistema) | O botão direito não abre menu em boa parte do sistema | Resolvido no emulador na área de trabalho e no relógio, o resto só compilado |
+| [DESK-5](#desk-5-finder-e-dock-com-poucas-opções) | Finder e Dock com poucas opções | Dock e lista resolvidos no emulador, o resto só compilado |
+| [DESK-6](#desk-6-a-senha-é-pedida-para-um-arquivo-que-será-recusado) | A senha é pedida para um arquivo que será recusado | Só compilado |
 | [TESTE-1](#teste-1-a-máquina-virtual-congela-ao-simular-um-pendrive-parado) | A máquina virtual congela ao simular um pendrive parado | Resolvido |
 
 ## USB
@@ -181,6 +187,62 @@ Partes: AppKit, `NSWorkspace` e `NSRunningApplication` (ligações entre aplicat
 - **Provas:** `xmas-check.yml`, execução 52338745280.
 - **Regra:** só atualize a lista de símbolos se a mudança for proposital. Mudar cabeçalhos ou símbolos públicos do
   AppKit, AudioToolbox ou CoreWLAN recompila Qt, Skia e Ladybird, e pode passar das 6 horas de limite.
+
+## Área de trabalho
+
+Partes: Finder, Dock, barra de menus, Ajustes e a janela de senha, em `src/Userspace/Argon`. O caso `desktop` do
+`xmas-boot.yml` usa o ponteiro e o teclado e guarda as capturas `6-*.png`.
+
+### DESK-1: As janelas de senha recusam a senha certa e não fecham
+
+- **Sintoma:** a senha certa, digitada logo depois de uma errada, é recusada. A janela não tem fechar nem minimizar,
+  some depois de 90 segundos e continua aberta se o programa que pediu a senha sai.
+- **Causa (provada no código):** depois de um erro, o `pdauthd` recusa novas senhas por alguns segundos e a janela não
+  sabia dessa espera. As janelas nunca tinham sido retiradas do sistema.
+- **Solução:** o `SecurityAgent` guarda a senha até o `pdauthd` aceitar e mostra a contagem quando a espera é longa. Há
+  botões de fechar, que cancela, e de minimizar, e o prazo é de 8 minutos. Commit `5d64ac787`.
+- **Provas:** `xmas-boot.yml`, caso `desktop`, execução 52393990784: minimizar, restaurar, cancelar e senha certa depois
+  de uma errada.
+- **Limite:** uma mudança de conta que o `pdaccountsd` já começou e um pacote no meio da instalação não são revertidos.
+
+### DESK-2: Cancelar uma cópia deixa arquivos pela metade
+
+- **Causa (provada no código):** o Finder não tinha como interromper uma cópia, e a cópia de vários itens com senha
+  deixava os que já estavam prontos.
+- **Solução:** `FinderJobs.m` copia, move e apaga em segundo plano. O cancelamento remove o que a cópia criou, e uma
+  mudança de lugar só apaga os originais no fim. O `appinstall-service` encerra a cópia feita com senha. Commit
+  `5d64ac787`.
+- **Provas:** cancelar na janela de senha não deixa nada, execução 52393990784. Cancelar no meio de uma cópia grande
+  ainda não foi testado.
+
+### DESK-3: Uma pasta aberta por outro programa não aparece no Finder
+
+- **Causa (provada no código):** o Finder só abria pastas recebidas ao iniciar. Com ele já aberto, o pedido apenas o
+  trazia para a frente.
+- **Solução:** `application:openFile:` no Finder. Commit `5d64ac787`.
+- **Provas:** `open` de uma pasta pelo terminal, execução 52393990784.
+
+### DESK-4: O botão direito não abre menu em boa parte do sistema
+
+- **Causa (provada no código):** uma `NSView` sem menu engolia o clique em vez de passar adiante, Control com clique
+  não abria menu, e muitos aplicativos não tinham menu nenhum.
+- **Solução:** correção em `NSView`, `NSWindow` e `NSTextView`, só no código, sem mudar cabeçalhos nem exportações. Menus
+  no Dock, na barra de menus, no Terminal, nos Ajustes e nos utilitários. Commit `5d64ac787`.
+- **Provas:** menus da área de trabalho e do relógio, execução 52393990784.
+
+### DESK-5: Finder e Dock com poucas opções
+
+- **Solução:** ajustes do Finder (ícones, extensões, arquivos ocultos, barras, pasta inicial) e do Dock (posição,
+  ocultar sozinho, pontos). O servidor de janelas reserva o espaço de um Dock lateral. Commit `5d64ac787`.
+- **Provas:** visão em lista, Dock à esquerda, oculto e de volta pela borda, execução 52393990784.
+
+### DESK-6: A senha é pedida para um arquivo que será recusado
+
+- **Sintoma:** ao copiar um arquivo comum para Aplicativos, o Finder pede a senha e depois diz que não há permissão.
+- **Causa (provada):** o `appinstall-service`, que roda como root, só aceita pastas `.app`, de propósito. O Finder não
+  verificava isso antes.
+- **Solução:** o Finder recusa antes de pedir a senha e diz o motivo. Commit `3ff72cd6e`.
+- **Provas:** falta uma imagem com o commit. O caso `desktop` já confere.
 
 ## Testes
 
