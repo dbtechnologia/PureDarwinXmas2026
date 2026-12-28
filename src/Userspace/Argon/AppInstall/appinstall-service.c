@@ -11,7 +11,8 @@
 //                         /Applications/<name>.app and not exist. The copy is built under a hidden name and
 //                         renamed into place, so a failure leaves nothing. Symbolic links that leave the bundle,
 //                         device nodes, sockets and pipes make it fail. Everything is owned by root:admin,
-//                         directories 0755, files 0755 or 0644, no setuid bit, no extended attributes.
+//                         directories 0755, files 0755 or 0644, no setuid bit, no extended attributes. The client
+//                         may cancel it with "cancel", which stops nothing but its own copy.
 //   remove <path>         /Applications/<name>.app and everything inside it, not following any link.
 //   install <src> <sha256>  runs /usr/sbin/installer on the package, which runs the package's own scripts as root. So
 //                         this needs a right of its own, PKG_RIGHT followed by the SHA-256 the administrator was asked
@@ -35,6 +36,7 @@
 #include <grp.h>
 #include <limits.h>
 #include <mach-o/dyld.h>
+#include <pthread.h>
 #include <pwd.h>
 #include <signal.h>
 #include <spawn.h>
@@ -645,6 +647,36 @@ worker_main(int argc, char **argv)
 
 // ---- the service ----
 
+// the copy under way, which its client may cancel. The worker's pid is only used while nobody has reaped it
+static struct {
+	pthread_mutex_t lock;
+	xpc_connection_t peer;
+	pid_t worker;
+	int cancelled;
+} g_copy = { .lock = PTHREAD_MUTEX_INITIALIZER };
+
+static void
+copy_worker(pid_t pid)
+{
+	pthread_mutex_lock(&g_copy.lock);
+	g_copy.worker = pid;
+	if (pid != 0 && g_copy.cancelled)
+		kill(pid, SIGKILL);
+	pthread_mutex_unlock(&g_copy.lock);
+}
+
+static void
+cancel_copy(xpc_connection_t peer)
+{
+	pthread_mutex_lock(&g_copy.lock);
+	if (g_copy.peer == peer) {
+		g_copy.cancelled = 1;
+		if (g_copy.worker != 0)
+			kill(g_copy.worker, SIGKILL);
+	}
+	pthread_mutex_unlock(&g_copy.lock);
+}
+
 static int
 run_worker(const char *op, uid_t uid, gid_t gid, const char *a, const char *b)
 {
@@ -675,11 +707,16 @@ run_worker(const char *op, uid_t uid, gid_t gid, const char *a, const char *b)
 		close(fds[0]);
 		return rc;
 	}
+	int copying = strcmp(op, "copy") == 0;
+	if (copying)
+		copy_worker(pid);
 	char line[32] = "";
 	ssize_t n = read(fds[0], line, sizeof(line) - 1);
 	close(fds[0]);
 	if (n > 0)
 		err = atoi(line);
+	if (copying)
+		copy_worker(0);
 	while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
 		;
 	if (n <= 0)
@@ -885,6 +922,11 @@ handle(struct job *j)
 			err = run_worker("copy", uid, gid, j->a, j->b);
 			if (err != 0)
 				run_worker("cleanup", uid, gid, j->b, NULL);
+			pthread_mutex_lock(&g_copy.lock);
+			if (err != 0 && g_copy.cancelled)
+				err = ECANCELED;
+			g_copy.peer = NULL;
+			pthread_mutex_unlock(&g_copy.lock);
 		} else if (strcmp(j->op, "remove") == 0 && j->a[0]) {
 			err = run_worker("remove", uid, gid, j->a, NULL);
 		}
@@ -909,8 +951,14 @@ static void
 peer_event(xpc_connection_t peer)
 {
 	xpc_connection_set_event_handler(peer, ^(xpc_object_t msg) {
-		if (xpc_get_type(msg) != XPC_TYPE_DICTIONARY)
+		const char *op;
+
+		// a client that is gone has nobody left to finish a copy for
+		if (xpc_get_type(msg) != XPC_TYPE_DICTIONARY ||
+		    ((op = xpc_dictionary_get_string(msg, "op")) != NULL && strcmp(op, "cancel") == 0)) {
+			cancel_copy(peer);
 			return;
+		}
 		struct job *j = calloc(1, sizeof(*j));
 		const char *str;
 		size_t len = 0;
@@ -937,6 +985,12 @@ peer_event(xpc_connection_t peer)
 			strlcpy(j->b, str, sizeof(j->b));
 		j->peer = peer;
 		xpc_retain(peer);
+		if (strcmp(j->op, "copy") == 0) {
+			pthread_mutex_lock(&g_copy.lock);
+			g_copy.peer = peer;
+			g_copy.cancelled = 0;
+			pthread_mutex_unlock(&g_copy.lock);
+		}
 		// one operation at a time
 		dispatch_async(g_queue, ^{
 			handle(j);

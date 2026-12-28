@@ -1018,11 +1018,36 @@ static void stackArea(CoreSample *samples, unsigned stride, unsigned core, NSRec
         }
         return;
     }
-    NSInteger i = (NSInteger)floor((p.y - NSMinY(t) - HEAD_H + _scroll) / ROW_H);
-    _selected = i >= 0 && i < (NSInteger)[_rows count] ? _rows[i] : nil;
-    [self setNeedsDisplay:YES];
+    [self selectRowAt:p];
     if (_selected != nil && [event clickCount] == 2)
         [self inspectProcess:nil];
+}
+
+- (void)selectRowAt:(NSPoint)p
+{
+    NSInteger i = (NSInteger)floor((p.y - NSMinY([self tableRect]) - HEAD_H + _scroll) / ROW_H);
+
+    _selected = i >= 0 && i < (NSInteger)[_rows count] ? _rows[i] : nil;
+    [self setNeedsDisplay:YES];
+}
+
+- (NSMenu *)menuForEvent:(NSEvent *)event
+{
+    NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
+    NSRect t = [self tableRect];
+    NSMenu *menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+
+    if (p.y >= NSMinY(t) + HEAD_H && p.y <= NSMaxY(t))
+        [self selectRowAt:p];
+    else if (p.y < PD_TOOLBAR_H)
+        return nil;
+    PDAddItem(menu, NSLocalizedString(@"Inspect", @""), @selector(inspectProcess:), @"", 0);
+    PDAddItem(menu, NSLocalizedString(@"Quit Process…", @""), @selector(quitProcess:), @"", 0);
+    PDAddItem(menu, NSLocalizedString(@"Force Quit Process…", @""), @selector(forceQuitProcess:), @"", 0);
+    [menu addItem:[NSMenuItem separatorItem]];
+    PDAddItem(menu, NSLocalizedString(@"My Processes Only", @""), @selector(toggleMine:), @"", 0);
+    PDOwnItems(menu, self);
+    return menu;
 }
 
 - (void)scrollWheel:(NSEvent *)event

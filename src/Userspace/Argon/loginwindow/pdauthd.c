@@ -16,7 +16,8 @@
  *              pipe the requester never holds; it learns only ok, denied or cancelled. pdauthd checks the name is
  *              in the dslocal group admin and the password against its SALTED-SHA512-PBKDF2 hash, then records
  *              exactly the rights the dialog showed. A root caller may instead send "user" and "password" itself
- *              (for tools that already are root); from anyone else those items are refused.
+ *              (for tools that already are root); from anyone else those items are refused. A requester that
+ *              closes its connection has cancelled: its dialog goes at once and nothing is recorded.
  *   check      the creator may ask whether its handle carries a right. Any other process must be root (uid 0
  *              in its audit token): the first such process becomes the handle's one redeemer, so a handle
  *              that leaked, or is replayed by another process, is refused.
@@ -72,7 +73,8 @@
 #define REQUEST_SECONDS 10
 #define REQUEST_BYTES 16384
 #define REQUEST_ITEMS 48
-#define AGENT_SECONDS 90
+// one request's dialogs together, which may sit minimized. Under UNUSED_SECONDS, or the handle would expire first
+#define AGENT_SECONDS (8 * 60)
 #define AGENT_TRIES 3
 #define MAX_ACCOUNTS 256
 #define BACKOFF_MAX 30
@@ -415,6 +417,17 @@ attempt_reserve(uid_t requester, const char *name, const peer *p)
 	return ok;
 }
 
+// how long the next attempt of the requester would still be refused, whatever name it is for
+static int
+attempt_wait(uid_t requester)
+{
+	pthread_mutex_lock(&lock);
+	account *all = account_locked(requester, "*");
+	time_t left = all ? all->next_try - time(NULL) : 0;
+	pthread_mutex_unlock(&lock);
+	return left > 0 ? (int)left : 0;
+}
+
 static void
 attempt_settle(uid_t requester, const char *name, int success, const peer *p)
 {
@@ -692,7 +705,7 @@ agent_account_ok(void)
 
 /*
  * Runs SecurityAgent and reads its answer on a pipe only pdauthd holds. 1 with name and password filled in, 0 for
- * cancel, a closed dialog or no screen.
+ * cancel, a closed dialog, no screen, the deadline, or a requester (on client_fd) that went away meanwhile.
  *
  * When pdauthd is root, as on a real system, the agent runs as its own user, PDAUTH_AGENT_USER, never as the
  * requester, so no process of the requester can read its memory or descriptors. It gets the session display as a
@@ -701,8 +714,8 @@ agent_account_ok(void)
  * there (pdauthd not root) does the agent use the display the request names.
  */
 static int
-agent_ask(const peer *p, const request *m, const char *client, char **rights, int nrights, int attempt,
-    char *name, size_t namelen, char *password, size_t passlen)
+agent_ask(int client_fd, time_t deadline, const peer *p, const request *m, const char *client, char **rights,
+    int nrights, int attempt, char *name, size_t namelen, char *password, size_t passlen)
 {
 	static const char *const passthrough[] = { "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XAUTHORITY", "PD_X11" };
 	char envbuf[8][256];
@@ -739,7 +752,7 @@ agent_ask(const peer *p, const request *m, const char *client, char **rights, in
 	envp[ne++] = "PATH=/usr/bin:/bin:/usr/sbin:/sbin";
 	// who asks, for the name field and the face, and the requester's own look; looked up before the fork
 	agent_look look;
-	char lookbuf[5][300];
+	char lookbuf[6][300];
 	requester_look(p->uid, &look);
 	if (look.user[0]) {
 		snprintf(lookbuf[0], sizeof(lookbuf[0]), "PDAUTH_USER=%s", look.user);
@@ -757,6 +770,8 @@ agent_ask(const peer *p, const request *m, const char *client, char **rights, in
 	envp[ne++] = lookbuf[3];
 	snprintf(lookbuf[4], sizeof(lookbuf[4]), "PDAUTH_DARK=%d", look.dark);
 	envp[ne++] = lookbuf[4];
+	snprintf(lookbuf[5], sizeof(lookbuf[5]), "PDAUTH_WAIT=%d", attempt_wait(p->uid));
+	envp[ne++] = lookbuf[5];
 	if (look.backdrop >= 0)
 		envp[ne++] = "PDAUTH_BACKDROP=5";
 	envp[ne] = NULL;
@@ -825,12 +840,22 @@ agent_ask(const peer *p, const request *m, const char *client, char **rights, in
 
 	char buf[1024];
 	size_t got = 0;
-	time_t deadline = time(NULL) + AGENT_SECONDS;
 	while (got < sizeof(buf)) {
 		int left = (int)(deadline - time(NULL));
-		struct pollfd pfd = { fds[0], POLLIN, 0 };
-		if (left <= 0 || poll(&pfd, 1, left * 1000) <= 0)
+		struct pollfd pfd[2] = { { fds[0], POLLIN, 0 }, { client_fd, POLLIN, 0 } };
+		if (left <= 0)
 			break;
+		int ready = poll(pfd, 2, left * 1000);
+		if (ready < 0 && errno == EINTR)
+			continue;
+		if (ready <= 0)
+			break;
+		// the requester has nothing more to say, so its end is readable only once it is closed
+		if (pfd[1].revents != 0) {
+			fprintf(stderr, "pdauthd: uid %u pid %d went away, its dialog is closed\n", p->uid, p->pid);
+			got = 0;
+			break;
+		}
 		ssize_t n = read(fds[0], buf + got, sizeof(buf) - got);
 		if (n < 0 && errno == EINTR)
 			continue;
@@ -934,8 +959,9 @@ op_authorize(int fd, const peer *p, request *m)
 		}
 		if (p->pid <= 0 || proc_pidpath(p->pid, client, sizeof(client)) <= 0)
 			strlcpy(client, "(unknown program)", sizeof(client));
+		time_t deadline = time(NULL) + AGENT_SECONDS;
 		for (int attempt = 0; attempt < AGENT_TRIES && !ok; attempt++) {
-			if (!agent_ask(p, m, client, rights, nrights, attempt, name, sizeof(name), password, sizeof(password))) {
+			if (!agent_ask(fd, deadline, p, m, client, rights, nrights, attempt, name, sizeof(name), password, sizeof(password))) {
 				cancelled = 1;
 				break;
 			}

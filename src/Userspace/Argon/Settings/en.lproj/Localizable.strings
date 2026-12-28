@@ -874,3 +874,21 @@
 "Sticky keys" = "Sticky keys";
 "Tab moves between controls, Control-F2 goes to the menu bar and Control-F3 to the Dock" = "Tab moves between controls, Control-F2 goes to the menu bar and Control-F3 to the Dock";
 "Time to hold a key" = "Time to hold a key";
+
+/* No comment provided by engineer. */
+"Bottom" = "Bottom";
+
+/* No comment provided by engineer. */
+"Left" = "Left";
+
+/* No comment provided by engineer. */
+"Right" = "Right";
+
+/* No comment provided by engineer. */
+"Hide automatically" = "Hide automatically";
+
+/* No comment provided by engineer. */
+"Position on screen" = "Position on screen";
+
+/* No comment provided by engineer. */
+"Show dots for open apps" = "Show dots for open apps";

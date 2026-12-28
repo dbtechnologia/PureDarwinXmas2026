@@ -76,3 +76,8 @@
 /* No comment provided by engineer. */
 "kernel buffer and /var/log" = "Kernelpuffer und /var/log";
 
+/* No comment provided by engineer. */
+"Copy All Shown" = "Alle angezeigten kopieren";
+
+/* No comment provided by engineer. */
+"Copy Message" = "Meldung kopieren";

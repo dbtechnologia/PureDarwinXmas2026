@@ -239,6 +239,32 @@ static NSFont *font(NSString *name, CGFloat size)
         [[self window] performWindowDragWithEvent:event];
 }
 
+- (NSMenu *)menuForEvent:(NSEvent *)event
+{
+    NSMenu *menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+
+    if ([self convertPoint:[event locationInWindow] fromView:nil].y < TB_H)
+        return nil;
+    [[menu addItemWithTitle:NSLocalizedString(@"Copy This Section", @"") action:@selector(copy:) keyEquivalent:@""] setTarget:self];
+    [[menu addItemWithTitle:NSLocalizedString(@"Refresh", @"") action:@selector(refresh:) keyEquivalent:@""] setTarget:self];
+    return menu;
+}
+
+// the section on show as text
+- (void)copy:(id)sender
+{
+    NSMutableString *text = [NSMutableString stringWithFormat:@"%@\n", _report[_current][@"heading"]];
+    NSPasteboard *pb = [NSPasteboard generalPasteboard];
+
+    for (NSDictionary *g in [self groupsAt:_current]) {
+        [text appendFormat:@"\n%@", g[@"title"] != nil ? [g[@"title"] stringByAppendingString:@"\n"] : @""];
+        for (NSArray *row in g[@"rows"])
+            [text appendFormat:@"%@: %@\n", row[0], row[1]];
+    }
+    [pb declareTypes:@[ NSStringPboardType ] owner:nil];
+    [pb setString:text forType:NSStringPboardType];
+}
+
 - (void)scrollWheel:(NSEvent *)event
 {
     CGFloat max = MAX(0, _contentHeight - NSHeight([self mainRect]));

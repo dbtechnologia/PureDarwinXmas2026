@@ -67,3 +67,27 @@
 
 /* No comment provided by engineer. */
 "Cancel" = "Abbrechen";
+
+/* No comment provided by engineer. */
+"Bottom" = "Unten";
+
+/* No comment provided by engineer. */
+"Left" = "Links";
+
+/* No comment provided by engineer. */
+"Right" = "Rechts";
+
+/* No comment provided by engineer. */
+"Dock Settings…" = "Dock-Einstellungen …";
+
+/* No comment provided by engineer. */
+"Hide Automatically" = "Automatisch ausblenden";
+
+/* No comment provided by engineer. */
+"Magnify on Hover" = "Beim Überfahren vergrößern";
+
+/* No comment provided by engineer. */
+"Position on Screen" = "Position auf dem Bildschirm";
+
+/* No comment provided by engineer. */
+"Show Dots for Open Apps" = "Punkte für geöffnete Apps anzeigen";

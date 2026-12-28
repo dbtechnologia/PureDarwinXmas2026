@@ -717,6 +717,14 @@ NSMenuItem *PDAddItem(NSMenu *menu, NSString *title, SEL action, NSString *key, 
     return item;
 }
 
+void PDOwnItems(NSMenu *menu, id target)
+{
+    for (NSMenuItem *item in [menu itemArray]) {
+        if ([item action] != NULL)
+            [item setTarget:target];
+    }
+}
+
 NSMenu *PDAddMenu(NSMenu *main, NSString *title)
 {
     NSMenu *menu = [[NSMenu alloc] initWithTitle:title];

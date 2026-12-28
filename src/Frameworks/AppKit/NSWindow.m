@@ -3212,6 +3212,16 @@ void PDViewControllersAppear(NSView *view, BOOL appear, BOOL recurse);
             }
         }
 
+        // a control-click opens the view's menu where it has one, for a mouse or trackpad with a single button
+        if(([event modifierFlags]&(NSControlKeyMask|NSCommandKeyMask))==NSControlKeyMask) {
+            NSMenu *menu=[view menuForEvent:event];
+
+            if(menu!=nil) {
+                [NSMenu popUpContextMenu:menu withEvent:event forView:view];
+                break;
+            }
+        }
+
         // the gesture recognizers of the view and its superviews see the press first
         if([view respondsToSelector:@selector(_pdSendGestureEvent:selector:)])
          [view _pdSendGestureEvent:event selector:@selector(mouseDown:)];

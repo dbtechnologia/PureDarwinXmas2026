@@ -874,3 +874,21 @@
 "Sticky keys" = "Einfingerbedienung";
 "Tab moves between controls, Control-F2 goes to the menu bar and Control-F3 to the Dock" = "Tab wechselt zwischen Bedienelementen, Control-F2 führt zur Menüleiste und Control-F3 zum Dock";
 "Time to hold a key" = "Haltezeit einer Taste";
+
+/* No comment provided by engineer. */
+"Bottom" = "Unten";
+
+/* No comment provided by engineer. */
+"Left" = "Links";
+
+/* No comment provided by engineer. */
+"Right" = "Rechts";
+
+/* No comment provided by engineer. */
+"Hide automatically" = "Automatisch ausblenden";
+
+/* No comment provided by engineer. */
+"Position on screen" = "Position auf dem Bildschirm";
+
+/* No comment provided by engineer. */
+"Show dots for open apps" = "Punkte für geöffnete Apps anzeigen";

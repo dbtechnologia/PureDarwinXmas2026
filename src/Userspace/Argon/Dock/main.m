@@ -68,6 +68,14 @@ uint32_t notify_register_dispatch(const char *name, int *out_token, dispatch_que
 // the tile size and magnify switch come from Settings and can change while running
 static CGFloat TILE = 48;
 static BOOL magnify = YES;
+// the edge the bar stands on, along a side its tiles go from the top down
+enum { EdgeBottom, EdgeLeft, EdgeRight };
+static int edge = EdgeBottom;
+#define SIDEWAYS (edge != EdgeBottom)
+// a Dock that hides leaves this much of its window on the screen to bring it back, and waits so long to go
+static BOOL hides, indicators = YES;
+#define HIDDEN_STRIP 3
+#define HIDE_DELAY 0.6
 // a theme may space the icons wider, a tiled dock sets its tiles apart this way
 #define GAP (PDThemeMetric(@"dockItemGap") ?: 6)
 #define PAD_X 8
@@ -78,6 +86,8 @@ static BOOL magnify = YES;
 // room around the bar for its shadow, the magnified tile and the blur inset
 #define MARGIN 16
 #define SCREEN_GAP 6
+// a bar on a side is centred, so what the menu bar takes at the top it stays clear of at both ends
+#define MENU_BAR_H 28
 
 // pddecor's list of running programs that are not AppKit's, X11 ones among them
 #define ForeignAppsChanged @"org.puredarwin.foreignApps.changed"
@@ -112,6 +122,8 @@ static BOOL magnify = YES;
 - (void)dockBar:(DockBarView *)bar clickedItem:(DockItem *)item;
 - (void)dockBar:(DockBarView *)bar hoverItem:(DockItem *)item;
 - (NSMenu *)dockBar:(DockBarView *)bar menuForItem:(DockItem *)item;
+// the pointer is over the bar, or left it
+- (void)dockBar:(DockBarView *)bar pointerInside:(BOOL)inside;
 @end
 
 @interface DockBarView : NSView {
@@ -129,13 +141,23 @@ static BOOL magnify = YES;
 
 @implementation DockBarView
 
-+ (NSSize)sizeForItems:(NSArray *)items
+// along the edge, everything but the tiles themselves
++ (CGFloat)lengthAroundTiles:(NSArray *)items
 {
     CGFloat w = 2 * PAD_X + 2 + GAP * ((CGFloat)[items count] - 1);
 
     for (DockItem *item in items)
-        w += item->separator ? SEP_W : TILE;
-    return NSMakeSize(w + 2 * MARGIN, PAD_TOP + TILE + PAD_BOTTOM + 2 + 2 * MARGIN);
+        w += item->separator ? SEP_W : 0;
+    return w;
+}
+
++ (NSSize)sizeForItems:(NSArray *)items
+{
+    CGFloat along = [self lengthAroundTiles:items] + 2 * MARGIN, across = PAD_TOP + TILE + PAD_BOTTOM + 2 + 2 * MARGIN;
+
+    for (DockItem *item in items)
+        along += item->separator ? 0 : TILE;
+    return SIDEWAYS ? NSMakeSize(across, along) : NSMakeSize(along, across);
 }
 
 - (instancetype)initWithItems:(NSArray *)items delegate:(id<DockBarDelegate>)delegate
@@ -151,7 +173,11 @@ static BOOL magnify = YES;
     for (DockItem *item in _items) {
         CGFloat w = item->separator ? SEP_W : TILE;
 
-        item->frame = NSMakeRect(x, MARGIN + 1 + PAD_BOTTOM, w, TILE);
+        // the dots' side of the bar is the screen's edge
+        if (SIDEWAYS)
+            item->frame = NSMakeRect(MARGIN + 1 + (edge == EdgeLeft ? PAD_BOTTOM : PAD_TOP), size.height - x - w, TILE, w);
+        else
+            item->frame = NSMakeRect(x, MARGIN + 1 + PAD_BOTTOM, w, TILE);
         x += w + GAP;
     }
     return self;
@@ -225,33 +251,44 @@ static BOOL magnify = YES;
                 continue;
             [[NSColor colorWithCalibratedWhite:dark ? 1 : 0 alpha:[[NSWorkspace sharedWorkspace] accessibilityDisplayShouldIncreaseContrast] ? 0.6 : 0.15] setFill];
             // 70% of the bar, centred, about the height of the icons
-            [[NSBezierPath bezierPathWithRect:NSMakeRect(NSMidX(r) - 0.5, NSMinY(bar) + NSHeight(bar) * 0.15, 1,
-                NSHeight(bar) * 0.7)] fill];
+            NSRectFillUsingOperation(SIDEWAYS ? NSMakeRect(NSMinX(bar) + NSWidth(bar) * 0.15, NSMidY(r) - 0.5, NSWidth(bar) * 0.7, 1)
+                                              : NSMakeRect(NSMidX(r) - 0.5, NSMinY(bar) + NSHeight(bar) * 0.15, 1, NSHeight(bar) * 0.7),
+                                     NSCompositeSourceOver);
             continue;
         }
         // a theme may put each icon on a tile of its own, as wide as the icon and its gap and as tall as the bar
-        PDThemeDrawPart(@"dockTile", nil, NSMakeRect(NSMinX(r) - GAP / 2, NSMinY(bar), NSWidth(r) + GAP, NSHeight(bar)),
+        PDThemeDrawPart(@"dockTile", nil, SIDEWAYS ? NSMakeRect(NSMinX(bar), NSMinY(r) - GAP / 2, NSWidth(bar), NSHeight(r) + GAP)
+                                                   : NSMakeRect(NSMinX(r) - GAP / 2, NSMinY(bar), NSWidth(r) + GAP, NSHeight(bar)),
                         [self isFlipped], dark);
         // the hovered tile lifts 6px and grows 12% like the demo's magnify
         if (item == _hover && grows) {
             r = NSInsetRect(r, -TILE * 0.06, -TILE * 0.06);
-            r.origin.y += 6;
+            if (SIDEWAYS)
+                r.origin.x += edge == EdgeLeft ? 6 : -6;
+            else
+                r.origin.y += 6;
         }
         [item->icon drawInRect:r fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1];
-        if (item->running && PDThemeDrawPart(@"dockIndicator", nil, NSMakeRect(NSMidX(item->frame) - 4, NSMinY(item->frame) - 7, 8, 8), [self isFlipped], dark))
+        if (!item->running || !indicators)
             continue;
-        if (item->running) {
-            [[NSColor colorWithCalibratedWhite:dark ? 1 : 0 alpha:dark ? 0.75 : 0.65] setFill];
-            [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(NSMidX(item->frame) - 2, NSMinY(item->frame) - 5, 4, 4)] fill];
-        }
+        // the dot's middle, 3 off the tile towards the screen's edge
+        NSPoint dot = edge == EdgeLeft ? NSMakePoint(NSMinX(item->frame) - 3, NSMidY(item->frame))
+            : edge == EdgeRight ? NSMakePoint(NSMaxX(item->frame) + 3, NSMidY(item->frame))
+            : NSMakePoint(NSMidX(item->frame), NSMinY(item->frame) - 3);
+        if (PDThemeDrawPart(@"dockIndicator", nil, NSMakeRect(dot.x - 4, dot.y - 4, 8, 8), [self isFlipped], dark))
+            continue;
+        [[NSColor colorWithCalibratedWhite:dark ? 1 : 0 alpha:dark ? 0.75 : 0.65] setFill];
+        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(dot.x - 2, dot.y - 2, 4, 4)] fill];
     }
 }
 
 - (DockItem *)itemAtPoint:(NSPoint)p
 {
     for (DockItem *item in _items) {
-        if (!item->separator && p.x >= NSMinX(item->frame) - GAP / 2 && p.x < NSMaxX(item->frame) + GAP / 2 &&
-            NSPointInRect(p, [self barRect]))
+        CGFloat at = SIDEWAYS ? p.y : p.x;
+        CGFloat from = SIDEWAYS ? NSMinY(item->frame) : NSMinX(item->frame), to = SIDEWAYS ? NSMaxY(item->frame) : NSMaxX(item->frame);
+
+        if (!item->separator && at >= from - GAP / 2 && at < to + GAP / 2 && NSPointInRect(p, [self barRect]))
             return item;
     }
     return nil;
@@ -266,49 +303,62 @@ static BOOL magnify = YES;
     [_delegate dockBar:self hoverItem:item];
 }
 
+- (void)mouseEntered:(NSEvent *)event
+{
+    [_delegate dockBar:self pointerInside:YES];
+}
+
 - (void)mouseMoved:(NSEvent *)event
 {
+    [_delegate dockBar:self pointerInside:YES];
     [self setHover:[self itemAtPoint:[self convertPoint:[event locationInWindow] fromView:nil]]];
 }
 
 - (void)mouseExited:(NSEvent *)event
 {
     [self setHover:nil];
+    [_delegate dockBar:self pointerInside:NO];
 }
 
-// the tile's menu opens above it, a control-click opens it too as on macOS
-- (void)popUpMenuForItem:(DockItem *)item
+// a tile's menu opens beside it, off the bar, and the Dock's own one, for no item, where the click was
+- (void)popUpMenuForItem:(DockItem *)item at:(NSPoint)click
 {
     NSMenu *menu = [_delegate dockBar:self menuForItem:item];
 
     if (menu == nil)
         return;
     NSView *measure = [[[NSClassFromString(@"NSMenuView") alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)] autorelease];
-    CGFloat height = 0;
+    NSRect bar = [self barRect];
+    NSSize size = NSZeroSize;
+    NSPoint at;
 
     // the location is the menu's top-left, so the menu's own height lifts it clear of the bar
     if ([measure respondsToSelector:@selector(setMenu:)]) {
         [(id)measure setMenu:menu];
         [measure sizeToFit];
         // the view carries a 16 point shadow margin on each side
-        height = MAX(0, NSHeight([measure frame]) - 32);
+        size = NSMakeSize(MAX(0, NSWidth([measure frame]) - 32), MAX(0, NSHeight([measure frame]) - 32));
     }
+    if (SIDEWAYS)
+        at = NSMakePoint(edge == EdgeLeft ? NSMaxX(bar) + 4 : NSMinX(bar) - 4 - size.width, item != nil ? NSMaxY(item->frame) : click.y);
+    else
+        at = NSMakePoint(item != nil ? NSMinX(item->frame) : click.x, NSMaxY(bar) + 4 + size.height);
     [self setHover:nil];
     // timers run while the menu is open and may replace the bar, this one has to last until the event is done
     [[self retain] autorelease];
     [[[self window] retain] autorelease];
-    [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(NSMinX(item->frame), NSMaxY([self barRect]) + 4 + height) inView:self];
+    [_delegate dockBar:self pointerInside:YES];
+    [menu popUpMenuPositioningItem:nil atLocation:at inView:self];
+    [_delegate dockBar:self pointerInside:NO];
 }
 
 - (void)mouseDown:(NSEvent *)event
 {
     DockItem *item = [self itemAtPoint:[self convertPoint:[event locationInWindow] fromView:nil]];
 
-    if (item == nil)
-        return;
     if ([event modifierFlags] & NSControlKeyMask)
-        [self popUpMenuForItem:item];
-    else
+        [self rightMouseDown:event];
+    else if (item != nil)
         [_delegate dockBar:self clickedItem:item];
 }
 
@@ -321,6 +371,7 @@ static BOOL magnify = YES;
     if (_catcher == nil)
         _catcher = [[PDKeyCatcher alloc] initWithTarget:(id<PDKeyCatching>)self];
     [_catcher begin];
+    [_delegate dockBar:self pointerInside:YES];
     [self setHover:[_items firstObject]];
 }
 
@@ -328,6 +379,7 @@ static BOOL magnify = YES;
 {
     [_catcher end];
     [self setHover:nil];
+    [_delegate dockBar:self pointerInside:NO];
 }
 
 - (void)keysLost
@@ -346,15 +398,18 @@ static BOOL magnify = YES;
     switch (c) {
     case NSLeftArrowFunctionKey:
     case NSRightArrowFunctionKey:
-        do
-            i = (i + (c == NSRightArrowFunctionKey ? 1 : count - 1)) % count;
-        while (((DockItem *)[_items objectAtIndex:i])->separator);
-        [self setHover:[_items objectAtIndex:i]];
-        break;
     case NSUpArrowFunctionKey:
     case NSDownArrowFunctionKey:
-        [self popUpMenuForItem:item];
-        [self endKeys];
+        // along the bar to the next tile, away from it to the tile's menu
+        if ((c == NSUpArrowFunctionKey || c == NSDownArrowFunctionKey) != SIDEWAYS) {
+            [self popUpMenuForItem:item at:NSZeroPoint];
+            [self endKeys];
+            break;
+        }
+        do
+            i = (i + (c == NSRightArrowFunctionKey || c == NSDownArrowFunctionKey ? 1 : count - 1)) % count;
+        while (((DockItem *)[_items objectAtIndex:i])->separator);
+        [self setHover:[_items objectAtIndex:i]];
         break;
     case '\r':
     case 3:
@@ -370,10 +425,10 @@ static BOOL magnify = YES;
 
 - (void)rightMouseDown:(NSEvent *)event
 {
-    DockItem *item = [self itemAtPoint:[self convertPoint:[event locationInWindow] fromView:nil]];
+    NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
 
-    if (item != nil)
-        [self popUpMenuForItem:item];
+    if (NSPointInRect(p, [self barRect]))
+        [self popUpMenuForItem:[self itemAtPoint:p] at:p];
 }
 
 @end
@@ -444,6 +499,7 @@ static BOOL magnify = YES;
     NSArray *_extra;
     NSArray *_foreign;
     int _prefsToken;
+    BOOL _tucked, _inside;
 }
 - (void)reopenProcess:(pid_t)pid;
 @end
@@ -521,6 +577,9 @@ static BOOL magnify = YES;
     [_tip orderOut:nil];
     [_desktop setFrame:screen display:YES];
     [_desktop orderFront:nil];
+    // a smaller screen may ask for smaller tiles
+    if (_bar != nil && [self fittingTile:_items] != TILE)
+        [self rebuildBar];
     [self placeDock];
 }
 
@@ -718,16 +777,64 @@ static BOOL magnify = YES;
     return apps;
 }
 
-// centred 6px above the bottom edge, the margin hangs below the screen
+// the size that was chosen, less when the edge is too short for all the tiles
+- (CGFloat)fittingTile:(NSArray *)items
+{
+    id size = [self pref:@"TileSize"];
+    CGFloat tile = size != nil ? MIN(MAX([size doubleValue], 32), 72) : 48;
+    NSRect screen = [[NSScreen mainScreen] frame];
+    CGFloat room = (SIDEWAYS ? NSHeight(screen) - 2 * MENU_BAR_H : NSWidth(screen)) - 2 * SCREEN_GAP;
+    NSUInteger tiles = 0;
+
+    for (DockItem *item in items)
+        tiles += item->separator ? 0 : 1;
+    // the screen's size may not be known yet
+    if (NSWidth(screen) < 100 || tiles == 0)
+        return tile;
+    return MAX(16, MIN(tile, floor((room - [DockBarView lengthAroundTiles:items]) / tiles)));
+}
+
+// centred 6px off its edge, the margin hangs over the screen's end. A hidden one goes all the way but for a strip
 - (void)placeDock
 {
     NSRect screen = [[NSScreen mainScreen] frame];
     NSRect frame = [_dock frame];
+    CGFloat across = SIDEWAYS ? NSWidth(frame) : NSHeight(frame);
+    CGFloat out = _tucked ? HIDDEN_STRIP - across : SCREEN_GAP - MARGIN;
 
     frame.origin.x = floor(NSMidX(screen) - NSWidth(frame) / 2);
-    frame.origin.y = NSMinY(screen) + SCREEN_GAP - MARGIN;
+    frame.origin.y = floor(NSMidY(screen) - NSHeight(frame) / 2);
+    if (edge == EdgeLeft)
+        frame.origin.x = NSMinX(screen) + out;
+    else if (edge == EdgeRight)
+        frame.origin.x = NSMaxX(screen) - NSWidth(frame) - out;
+    else
+        frame.origin.y = NSMinY(screen) + out;
     [_dock setFrame:frame display:YES];
     [_dock orderFront:nil];
+}
+
+- (void)dockBar:(DockBarView *)bar pointerInside:(BOOL)inside
+{
+    _inside = inside;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(tuck) object:nil];
+    if (!hides)
+        return;
+    if (!inside) {
+        [self performSelector:@selector(tuck) withObject:nil afterDelay:HIDE_DELAY];
+    } else if (_tucked) {
+        _tucked = NO;
+        [self placeDock];
+    }
+}
+
+- (void)tuck
+{
+    if (!hides || _inside || _tucked)
+        return;
+    _tucked = YES;
+    [_tip orderOut:nil];
+    [self placeDock];
 }
 
 // the bar window is rebuilt whole when its tile size changes
@@ -742,13 +849,15 @@ static BOOL magnify = YES;
     }
     [_items release];
     _items = [[self makeItems] retain];
+    TILE = [self fittingTile:_items];
     _bar = [[DockBarView alloc] initWithItems:_items delegate:self];
     size = [_bar frame].size;
     _dock = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, size.width, size.height)
                                         styleMask:NSBorderlessWindowMask
                                           backing:NSBackingStoreBuffered
                                             defer:NO];
-    [_dock setLevel:NSDockWindowLevel];
+    // windows keep clear of this level, not of the one above it, which a Dock that hides has
+    [_dock setLevel:hides ? NSDockWindowLevel + 1 : NSDockWindowLevel];
     [_dock setOpaque:NO];
     [_dock setBackgroundColor:[NSColor clearColor]];
     [_dock setAcceptsMouseMovedEvents:YES];
@@ -765,27 +874,43 @@ static BOOL magnify = YES;
     id mode = [self pref:@"DesktopPictureMode"], color = [self pref:@"DesktopColor"];
     // the picture, how it is laid out and the colour behind it, any change redraws the desktop
     NSString *picture = [NSString stringWithFormat:@"%@|%@|%@", [self pref:@"DesktopPicture"] ?: PDDesktopDefaultPicture, mode, color];
-    id size = [self pref:@"TileSize"], mag = [self pref:@"Magnify"];
-    CGFloat tile = size != nil ? MIN(MAX([size doubleValue], 32), 72) : 48;
+    int oldEdge = edge;
+    BOOL oldHides = hides;
 
-    magnify = mag != nil ? [mag boolValue] : YES;
+    [self readLook];
     if (![picture isEqualToString:_picture]) {
         [_picture release];
         _picture = [picture copy];
         [self showDesktop];
     }
-    if (tile != TILE) {
-        TILE = tile;
-        [_tip orderOut:nil];
-        [self makeBar];
-        [self updateRunning:nil];
-        [self placeDock];
+    [_bar setNeedsDisplay:YES];
+    if (edge != oldEdge || hides != oldHides || [self fittingTile:_items] != TILE) {
+        _tucked = hides && !_inside;
+        [self rebuildBar];
     }
+}
+
+- (BOOL)option:(NSString *)key fallback:(BOOL)fallback
+{
+    id v = [self pref:key];
+
+    return [v respondsToSelector:@selector(boolValue)] ? [v boolValue] : fallback;
+}
+
+- (void)readLook
+{
+    NSString *position = [self pref:@"Position"];
+
+    magnify = [self option:@"Magnify" fallback:YES];
+    indicators = [self option:@"Indicators" fallback:YES];
+    hides = [self option:@"AutoHide" fallback:NO];
+    edge = [position isEqual:@"left"] ? EdgeLeft : [position isEqual:@"right"] ? EdgeRight : EdgeBottom;
 }
 
 - (void)makeDock
 {
-    TILE = [self pref:@"TileSize"] != nil ? MIN(MAX([[self pref:@"TileSize"] doubleValue], 32), 72) : 48;
+    [self readLook];
+    _tucked = hides;
     [self makeBar];
 
     _tipView = [[DockTipView alloc] initWithFrame:NSMakeRect(0, 0, 100, 30)];
@@ -982,12 +1107,69 @@ static NSMenuItem *menuItem(NSMenu *menu, NSString *title, SEL action, id target
     return entry;
 }
 
+- (void)setLook:(NSString *)key to:(id)value
+{
+    CFPreferencesSetAppValue((CFStringRef)key, (CFPropertyListRef)value, CFSTR("org.puredarwin.Dock"));
+    // the menu that asked is still on the old bar's stack, a new bar comes after it returns
+    [self performSelector:@selector(checkPrefs) withObject:nil afterDelay:0];
+}
+
+- (void)toggleLook:(NSMenuItem *)sender
+{
+    [self setLook:[sender representedObject] to:@([sender state] != NSOnState)];
+}
+
+- (void)choosePosition:(NSMenuItem *)sender
+{
+    [self setLook:@"Position" to:[sender representedObject]];
+}
+
+- (void)openDockSettings:(id)sender
+{
+    CFPreferencesSetAppValue(CFSTR("OpenPane"), CFSTR("appearance"), CFSTR("org.puredarwin.Settings"));
+    CFPreferencesAppSynchronize(CFSTR("org.puredarwin.Settings"));
+    [[NSWorkspace sharedWorkspace] launchApplication:@"/Applications/Settings.app"];
+}
+
+// the bar itself, beside its tiles: the choices Settings has for it
+- (void)addDockItems:(NSMenu *)menu
+{
+    NSMenu *positions = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+    int i = 0;
+
+    for (NSArray *choice in @[ @[ @"bottom", NSLocalizedString(@"Bottom", @"") ], @[ @"left", NSLocalizedString(@"Left", @"") ],
+                               @[ @"right", NSLocalizedString(@"Right", @"") ] ]) {
+        NSMenuItem *entry = [positions addItemWithTitle:choice[1] action:@selector(choosePosition:) keyEquivalent:@""];
+
+        [entry setTarget:self];
+        [entry setRepresentedObject:choice[0]];
+        // in the order of the edges above
+        [entry setState:i++ == edge ? NSOnState : NSOffState];
+    }
+    for (NSArray *look in @[ @[ @"AutoHide", NSLocalizedString(@"Hide Automatically", @""), @(hides) ],
+                             @[ @"Magnify", NSLocalizedString(@"Magnify on Hover", @""), @(magnify) ],
+                             @[ @"Indicators", NSLocalizedString(@"Show Dots for Open Apps", @""), @(indicators) ] ]) {
+        NSMenuItem *entry = [menu addItemWithTitle:look[1] action:@selector(toggleLook:) keyEquivalent:@""];
+
+        [entry setTarget:self];
+        [entry setRepresentedObject:look[0]];
+        [entry setState:[look[2] boolValue] ? NSOnState : NSOffState];
+    }
+    [[menu addItemWithTitle:NSLocalizedString(@"Position on Screen", @"") action:NULL keyEquivalent:@""] setSubmenu:positions];
+    [menu addItem:[NSMenuItem separatorItem]];
+    menuItem(menu, NSLocalizedString(@"Dock Settings…", @""), @selector(openDockSettings:), self, nil);
+}
+
 - (NSMenu *)dockBar:(DockBarView *)bar menuForItem:(DockItem *)item
 {
     NSMenu *menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
-    BOOL installed = [item->path length] > 0 && item->executable != nil;
+    BOOL installed = item != nil && [item->path length] > 0 && item->executable != nil;
 
     [menu setAutoenablesItems:NO];
+    if (item == nil) {
+        [self addDockItems:menu];
+        return menu;
+    }
     if (item->trash) {
         menuItem(menu, NSLocalizedString(@"Open", @""), @selector(openTrash:), self, item);
         [menu addItem:[NSMenuItem separatorItem]];
@@ -1128,7 +1310,10 @@ static NSMenuItem *menuItem(NSMenu *menu, NSString *title, SEL action, id target
     [alert addButtonWithTitle:NSLocalizedString(@"Empty Trash", @"")];
     [alert addButtonWithTitle:NSLocalizedString(@"Cancel", @"")];
     [NSApp activateIgnoringOtherApps:YES];
-    if ([alert runModal] != NSAlertFirstButtonReturn)
+    // Finder's setting speaks for both
+    CFPreferencesAppSynchronize(CFSTR("org.puredarwin.Finder"));
+    id warn = [(id)CFPreferencesCopyAppValue(CFSTR("WarnOnEmptyTrash"), CFSTR("org.puredarwin.Finder")) autorelease];
+    if ((warn == nil || [warn boolValue]) && [alert runModal] != NSAlertFirstButtonReturn)
         return;
     for (NSString *name in items) {
         NSError *error = nil;
@@ -1172,10 +1357,13 @@ static NSMenuItem *menuItem(NSMenu *menu, NSString *title, SEL action, id target
     NSString *label = item->givenName != nil ? item->givenName : item->label;
 
     size = [label sizeWithAttributes:[DockTipView attributes]];
-    tile = [_dock convertBaseToScreen:NSMakePoint(NSMidX(item->frame), NSMinY(item->frame))];
-    // the demo's tip sits 62px above the tile's bottom, 9px side and 3px vertical padding
+    tile = [_dock convertBaseToScreen:NSMakePoint(NSMidX(item->frame), SIDEWAYS ? NSMidY(item->frame) : NSMinY(item->frame))];
+    // the demo's tip sits 14px off the tile, 9px side and 3px vertical padding
     frame.size = NSMakeSize(ceil(size.width) + 18 + 8, ceil(size.height) + 6 + 8);
-    frame.origin = NSMakePoint(floor(tile.x - frame.size.width / 2), tile.y + 62 - 4);
+    frame.origin = NSMakePoint(floor(tile.x - frame.size.width / 2), tile.y + TILE + 14 - 4);
+    if (SIDEWAYS)
+        frame.origin = NSMakePoint(edge == EdgeLeft ? tile.x + TILE / 2 + 14 - 4 : tile.x - TILE / 2 - 14 + 4 - frame.size.width,
+                                   floor(tile.y - frame.size.height / 2));
     [_tipView setText:label];
     [_tip setFrame:frame display:YES];
     [_tipView setFrame:NSMakeRect(0, 0, frame.size.width, frame.size.height)];

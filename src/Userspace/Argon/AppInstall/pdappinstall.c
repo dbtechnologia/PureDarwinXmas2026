@@ -2,13 +2,14 @@
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 //
 // stdin: the 32 byte authorization external form, then commands "C\0src\0dest\0", "R\0path\0" and
-// "P\0package\0sha256\0". stdout: one line "R <errno> <authorization status>" for each, and before a package's any
+// "P\0package\0sha256\0". "X\0" while a copy runs cancels it, and has no answer of its own. stdout: one line "R <errno> <authorization status>" for each, and before a package's any
 // number of "O <length>" lines, each followed by that many bytes the installer printed. This program trusts nobody and is trusted by
 // nobody: the service, which launchd runs as root, checks the authorization and every path itself.
 
 #include <dispatch/dispatch.h>
 #include <errno.h>
 #include <limits.h>
+#include <poll.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -49,12 +50,33 @@ readstr(char *buf, size_t max)
 
 static xpc_connection_t conn;
 
+// waits for the answer to a copy, which the program may cancel meanwhile, also by going away
+static int
+wait_copy(dispatch_semaphore_t done, xpc_object_t *cancel)
+{
+	struct pollfd in = { STDIN_FILENO, POLLIN, 0 };
+
+	for (int i = 0; i < 36000; i++) {
+		char x[2];
+
+		if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC)) == 0)
+			return 0;
+		if (*cancel != NULL || poll(&in, 1, 0) <= 0 || (readfull(x, sizeof(x)) == 0 && x[0] != 'X'))
+			continue;
+		*cancel = xpc_dictionary_create(NULL, NULL, 0);
+		xpc_dictionary_set_string(*cancel, "op", "cancel");
+		xpc_connection_send_message(conn, *cancel);
+	}
+	return -1;
+}
+
 // sends msg and gives the reply's errno, the reply itself is kept when keep is set
 static int
-call(xpc_object_t msg, int *auth, xpc_object_t *keep)
+call(xpc_object_t msg, int copying, int *auth, xpc_object_t *keep)
 {
 	__block int r_err = ENXIO, r_auth = 0;
 	__block xpc_object_t kept = NULL;
+	xpc_object_t cancel = NULL;
 	dispatch_semaphore_t done = dispatch_semaphore_create(0);
 
 	xpc_connection_send_message_with_reply(conn, msg, NULL, ^(xpc_object_t r) {
@@ -69,8 +91,10 @@ call(xpc_object_t msg, int *auth, xpc_object_t *keep)
 	// libxpc here reads the message after the call returns (an early release sent empty ones): it is let go
 	// once the answer is in
 	// a large bundle takes a while, a dead service answers with an error at once
-	if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 3600LL * NSEC_PER_SEC)) != 0)
+	if (copying ? wait_copy(done, &cancel) != 0 : dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 3600LL * NSEC_PER_SEC)) != 0)
 		return ETIMEDOUT;
+	if (cancel != NULL)
+		xpc_release(cancel);
 	xpc_release(msg);
 	*auth = r_auth;
 	if (keep != NULL)
@@ -88,7 +112,7 @@ follow_install(void)
 		int auth = 0;
 
 		xpc_dictionary_set_string(msg, "op", "progress");
-		int err = call(msg, &auth, &r);
+		int err = call(msg, 0, &auth, &r);
 		if (r == NULL)
 			return err ? err : ENXIO;
 		const void *text = xpc_dictionary_get_data(r, "output", &len);
@@ -119,6 +143,9 @@ main(void)
 	while (readfull(&op, 1) == 0 && readfull(&nul, 1) == 0 && nul == 0) {
 		int err = EINVAL, auth = 0;
 
+		// the copy this was for had ended already
+		if (op == 'X')
+			continue;
 		if (readstr(a, sizeof(a)) != 0 || (op != 'R' && readstr(b, sizeof(b)) != 0))
 			break;
 		if (op == 'C' || op == 'R' || op == 'P') {
@@ -130,7 +157,7 @@ main(void)
 				xpc_dictionary_set_string(msg, "dest", b);
 			if (op == 'P')
 				xpc_dictionary_set_string(msg, "sha256", b);
-			err = call(msg, &auth, NULL);
+			err = call(msg, op == 'C', &auth, NULL);
 			if (op == 'P' && err == 0 && auth == 0)
 				err = follow_install();
 		}

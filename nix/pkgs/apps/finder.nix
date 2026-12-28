@@ -31,7 +31,7 @@ stdenv.mkDerivation {
     pcc $cc $common -fblocks -Wall -I. -I${libSystem}/usr/include -I${corefoundation}/include \
       -F${security}/System/Library/Frameworks -F${corefoundation}/System/Library/Frameworks \
       -c pdai.c -o objs/pdai.o
-    for f in main.m FinderView.m; do
+    for f in main.m FinderView.m FinderJobs.m; do
       pcc $cc $common -x objective-c -fno-objc-arc -fblocks -Wall -Wno-deprecated-declarations \
         -I. \
         -I${libSystem}/usr/include -I${libobjc}/usr/include -I${corefoundation}/include \

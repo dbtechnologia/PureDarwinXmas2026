@@ -26,6 +26,9 @@ void PDFillRounded(NSRect r, CGFloat radius, NSColor *color);
 // zoomout, fit, rotl, rotr, search, check, partition, erase, eject, mount, plus
 void PDDrawGlyph(NSString *name, NSRect r, NSColor *color);
 
+// a context menu's items act on the view it opened over, whatever has the keyboard
+void PDOwnItems(NSMenu *menu, id target);
+
 void PDDrawToolbar(NSView *view, NSRect bar);
 void PDDrawSidebar(NSRect side);
 void PDDrawStatus(NSRect r, NSString *left, NSString *right);

@@ -3374,10 +3374,17 @@ static char placeholderKey;
 
     NSMenu *menu=[[[NSMenu alloc] initWithTitle:@""] autorelease];
 
+    // the menu's actions go to the first responder
+    [[self window] makeFirstResponder:self];
     @try {
-        NSRange range = [_textStorage doubleClickAtIndex: [self glyphIndexForPoint:point fractionOfDistanceThroughGlyph:&fraction]];
+        NSUInteger clicked = [self glyphIndexForPoint:point fractionOfDistanceThroughGlyph:&fraction];
+        NSRange range = [self selectedRange];
 
-        [self setSelectedRange:range];
+        // a click on the selection is about all of it, one elsewhere picks the word there
+        if(range.length==0 || !NSLocationInRange(clicked, range)) {
+            range = [_textStorage doubleClickAtIndex:clicked];
+            [self setSelectedRange:range];
+        }
 
         NSSpellChecker *checker=[NSSpellChecker sharedSpellChecker];
         NSArray *guesses = [checker guessesForWordRange:range inString:[self string] language:[[NSLocale currentLocale] localeIdentifier] inSpellDocumentWithTag:[self spellCheckerDocumentTag]];

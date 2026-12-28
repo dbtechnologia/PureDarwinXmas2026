@@ -1190,8 +1190,13 @@ static void askLoginWindow(const char *name)
     [[AboutPanel sharedPanel] show];
 }
 
-- (void)openSettings:(id)sender
+// an item that names a pane opens Settings on it
+- (void)openSettings:(NSMenuItem *)sender
 {
+    if ([[sender representedObject] isKindOfClass:[NSString class]]) {
+        CFPreferencesSetAppValue(CFSTR("OpenPane"), (CFStringRef)[sender representedObject], CFSTR("org.puredarwin.Settings"));
+        CFPreferencesAppSynchronize(CFSTR("org.puredarwin.Settings"));
+    }
     [[NSWorkspace sharedWorkspace] launchApplication:@"/Applications/Settings.app"];
 }
 
@@ -1357,6 +1362,62 @@ static void askLoginWindow(const char *name)
     }
 
     [self openMenus:open];
+}
+
+- (BOOL)clockOption:(NSString *)key
+{
+    id v = [(id)CFPreferencesCopyAppValue((CFStringRef)key, CFSTR("org.puredarwin.MenuBar")) autorelease];
+
+    // the date shows unless it was turned off
+    return [v respondsToSelector:@selector(boolValue)] ? [v boolValue] : [key isEqualToString:@"ShowDate"];
+}
+
+- (void)toggleClockOption:(NSMenuItem *)sender
+{
+    NSString *key = [sender representedObject];
+
+    CFPreferencesSetAppValue((CFStringRef)key, [self clockOption:key] ? kCFBooleanFalse : kCFBooleanTrue, CFSTR("org.puredarwin.MenuBar"));
+    CFPreferencesAppSynchronize(CFSTR("org.puredarwin.MenuBar"));
+    [self setNeedsDisplay:YES];
+}
+
+// the clock, the speaker and Wi-Fi offer their settings, the rest of the bar has one menu for both buttons
+- (void)rightMouseDown:(NSEvent *)event
+{
+    NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
+    NSMenu *menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+    NSString *pane = nil, *title = nil;
+    NSMenuItem *item;
+
+    if (NSPointInRect(p, [self clockRect])) {
+        for (NSArray *option in @[ @[ @"ShowDate", NSLocalizedString(@"Show Date", @"") ], @[ @"Clock24", NSLocalizedString(@"24-Hour Clock", @"") ] ]) {
+            item = [menu addItemWithTitle:option[1] action:@selector(toggleClockOption:) keyEquivalent:@""];
+            [item setTarget:self];
+            [item setRepresentedObject:option[0]];
+            [item setState:[self clockOption:option[0]] ? NSOnState : NSOffState];
+        }
+        [menu addItem:[NSMenuItem separatorItem]];
+        pane = @"clock";
+        title = NSLocalizedString(@"Date & Time Settings\u2026", @"");
+    } else if ([_status count] == 2 && p.x >= [self volumeX] && p.x < [self volumeX] + IconSize + 2 * ItemPad) {
+        pane = @"sound";
+        title = NSLocalizedString(@"Sound Settings\u2026", @"");
+    } else if ([PDWiFi shared].hardware && p.x >= [self wifiX] && p.x < [self wifiX] + IconSize + 2 * ItemPad) {
+        pane = @"network";
+        title = NSLocalizedString(@"Network Settings\u2026", @"");
+    }
+    if (pane == nil) {
+        [self mouseDown:event];
+        return;
+    }
+    [[SoundMenu shared] close];
+    [[WiFiMenu shared] close];
+    [[CalendarMenu shared] close];
+    item = [menu addItemWithTitle:title action:@selector(openSettings:) keyEquivalent:@""];
+    [item setTarget:self];
+    [item setRepresentedObject:pane];
+    [NSMenu _pdSetTrackingExitRects:@[]];
+    [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(p.x, 0) inView:self];
 }
 
 // each pass shows one menu, sliding onto another title or an arrow key ends it and the loop opens that one

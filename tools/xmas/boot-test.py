@@ -6,10 +6,11 @@ on the serial port, the screen is saved as pictures. With --io the shell writes 
 page cache can hide, the machine is reset and the checksums are taken again. With --login a password is
 typed at the login window, which ends on the desktop. With --sticks FAT32 and exFAT sticks are plugged into the
 running system, which has to mount them under /Volumes, read them, write to the FAT32 ones and let go of them.
-With --mouse a USB mouse is plugged in, moved, pulled out and plugged in again. With --off, which needs --login for
+With --desktop, which needs --login, the pointer and the keyboard work the Finder, the Dock, the right mouse button
+and the password dialog, and the shell says what came of it. With --mouse a USB mouse is plugged in, moved, pulled out and plugged in again. With --off, which needs --login for
 the password, the system is shut down at the end with the mouse still in, and the machine has to switch itself off.
 """
-import argparse, os, re, socket, subprocess, sys, threading, time
+import argparse, json, os, re, socket, subprocess, sys, threading, time
 
 PROMPT = re.compile(rb'user@puredarwin')
 BAD = re.compile(rb'panic\(|Queue error|Queued command timeout|I/O error|bulk timeout|bulk transfer timed out|'
@@ -29,7 +30,7 @@ class Machine:
                '-drive', 'if=none,id=system,format=raw,cache=writeback,file=' + a.disk,
                '-device', 'virtio-net,netdev=net0', '-netdev', 'user,id=net0',
                '-display', 'none', '-serial', 'unix:serial.sock,server,nowait', '-monitor',
-               'unix:mon.sock,server,nowait']
+               'unix:mon.sock,server,nowait', '-qmp', 'unix:qmp.sock,server,nowait']
         cmd += ['-device', 'qemu-xhci,id=usb'] if usb == 'xhci' else ['-device', 'usb-ehci,id=usb']
         cmd += (['-device', 'ich9-ahci,id=sata', '-device', 'ide-hd,bus=sata.0,drive=system,bootindex=0']
                 if a.bus == 'sata' else ['-device', 'usb-storage,bus=usb.0,drive=system,bootindex=0'])
@@ -39,6 +40,9 @@ class Machine:
         self.q = subprocess.Popen(cmd)
         self.ser = self.connect('serial.sock')
         self.mon = self.connect('mon.sock')
+        self.qmp = self.connect('qmp.sock').makefile('rw')
+        self.qmp.readline()
+        self.command('qmp_capabilities')
         threading.Thread(target=self.reader, daemon=True).start()
 
     @staticmethod
@@ -116,6 +120,32 @@ class Machine:
         print(f'$ {cmd}\n{out[-1500:]}\n[status {m.group(1).decode()}]', flush=True)
         return out if m.group(1) == b'0' else None
 
+    def command(self, name, **arguments):
+        self.qmp.write(json.dumps({'execute': name, 'arguments': arguments}) + '\n')
+        self.qmp.flush()
+        while True:
+            answer = json.loads(self.qmp.readline() or '{"error": "closed"}')
+            if 'return' in answer or 'error' in answer:
+                return answer
+
+    def click(self, x, y, button='left'):
+        """A click of the tablet, x and y from 0 to 1 across the screen."""
+        def send(*events):
+            self.command('input-send-event', events=list(events))
+            time.sleep(0.3)
+
+        send(*({'type': 'abs', 'data': {'axis': axis, 'value': int(at * 32767)}} for axis, at in (('x', x), ('y', y))))
+        for down in (True, False):
+            send({'type': 'btn', 'data': {'down': down, 'button': button}})
+        time.sleep(1.5)
+
+    def picture(self, name):
+        """Saves a picture and returns its width, height and pixels."""
+        self.shot(name)
+        with open('shot.ppm', 'rb') as f:
+            head, size, depth, pixels = f.read().split(b'\n', 3)
+        return (*map(int, size.split()), pixels)
+
     def key(self, k):
         self.hmp('sendkey ' + k)
         time.sleep(0.25)
@@ -180,6 +210,99 @@ def stick(m, i, check, name):
     check(out is not None and f' on {vol} ' not in out, name + ': gone after it is pulled out')
 
 
+def differ(a, b, x0=0.0, y0=0.04, x1=1.0, y1=1.0):
+    """How many pixels in a part of the screen are not the same, the menu bar's clock is left out."""
+    w, h, one = a
+    if b[:2] != (w, h):
+        return w * h
+    n = 0
+    for y in range(int(h * y0), int(h * y1)):
+        i, j = (y * w + int(w * x0)) * 3, (y * w + int(w * x1)) * 3
+        if one[i:j] != b[2][i:j]:
+            n += sum(one[k:k + 3] != b[2][k:k + 3] for k in range(i, j, 3))
+    return n
+
+
+def desktop(m, check):
+    def write(text):
+        for c in text:
+            m.key(c)
+
+    def asking():
+        """Whether the password dialog is there."""
+        return 'agents 0' not in (m.run('echo agents $(ps ax | grep -c "[S]ecurityAgent")', 30) or 'agents 0')
+
+    def settle(name, seconds=3):
+        time.sleep(seconds)
+        return m.picture(name)
+
+    # the right button: the desktop, the Dock's own menu between its tiles, the clock
+    before = settle('6-0-desktop')
+    for name, x, y in (('desktop', 0.45, 0.45), ('clock', 0.97, 0.015)):
+        m.click(x, y, 'right')
+        check(differ(before, settle(f'6-1-right-{name}')) > 2000, f'the right button opens a menu: {name}')
+        m.key('esc')
+        time.sleep(1)
+
+    # Finder: another program opens a folder in it, a list, the bars, then a new folder
+    m.run('cd; mkdir -p xmas; echo one > xmas/a.txt; echo two > xmas/b.txt; open xmas', 30)
+    icons = settle('6-2-finder-icons', 6)
+    check(differ(before, icons) > 20000, 'a folder opened by another program shows in Finder')
+    m.key('meta_l-2')
+    check(differ(icons, settle('6-3-finder-list')) > 2000, 'Finder shows a list')
+
+    # a file into /Applications takes the password. The dialog goes small and comes back, a cancel leaves nothing
+    m.key('meta_l-a')
+    m.key('meta_l-c')
+    m.run('open /Applications', 30)
+    time.sleep(5)
+    m.key('meta_l-v')
+    dialog = settle('6-4-password', 6)
+    if check(asking(), 'copying into /Applications asks for the password'):
+        m.key('meta_l-m')
+        small = settle('6-5-password-small')
+        check(asking() and differ(dialog, small, 0.3, 0.2, 0.7, 0.9) > 5000, 'the password dialog goes small')
+        w, h, _ = small
+        m.click(1 - (12 + 140) / w, (28 + 12 + 20) / h)
+        check(differ(small, settle('6-6-password-back'), 0.3, 0.2, 0.7, 0.9) > 5000, 'the password dialog comes back')
+        m.key('meta_l-w')
+        time.sleep(3)
+        check(not asking(), 'closing the password dialog cancels at once')
+        out = m.run('ls /Applications', 30)
+        check(out is not None and 'a.txt' not in out and 'b.txt' not in out, 'a cancelled copy leaves nothing')
+
+        # a wrong password, and the right one right after it
+        m.click(0.5, 0.5)
+        m.key('meta_l-v')
+        time.sleep(6)
+        write('wrong')
+        m.key('ret')
+        time.sleep(1)
+        settle('6-7-password-wrong', 1)
+        write('xmas2026')
+        m.key('ret')
+        time.sleep(15)
+        m.picture('6-8-password-right')
+        out = m.run('ls /Applications', 30) or ''
+        check('a.txt' in out and 'b.txt' in out, 'the right password after a wrong one is taken and the copy is made')
+        check(not asking(), 'the password dialog is gone afterwards')
+
+    # the Dock on the left, which the session starts again after a kill, then hidden
+    m.key('meta_l-w')
+    before = settle('6-9-dock-bottom')
+    m.run('defaults write org.puredarwin.Dock Position left; killall -9 Dock', 30)
+    left = settle('6-10-dock-left', 15)
+    check(differ(before, left, 0, 0.3, 0.05, 0.7) > 2000, 'the Dock stands on the left')
+    m.run('defaults write org.puredarwin.Dock AutoHide -bool true; killall -9 Dock', 30)
+    hidden = settle('6-11-dock-hidden', 15)
+    check(differ(left, hidden, 0, 0.3, 0.05, 0.7) > 2000, 'the Dock hides')
+    m.click(0, 0.5)
+    check(differ(hidden, settle('6-12-dock-shown'), 0, 0.3, 0.05, 0.7) > 2000, 'the pointer at the edge brings the Dock back')
+    m.run('defaults delete org.puredarwin.Dock Position; defaults delete org.puredarwin.Dock AutoHide; killall -9 Dock; '
+          'rm -rf ~/xmas', 30)
+    m.key('esc')
+
+
 def mouse(m, check):
     for turn in ('plugged in', 'plugged in again'):
         m.hmp('device_add usb-mouse,bus=usb.0,id=mouse')
@@ -235,6 +358,7 @@ def main():
     p.add_argument('--cpu', default='SandyBridge,vendor=GenuineIntel')
     p.add_argument('--io', action='store_true')
     p.add_argument('--login', action='store_true')
+    p.add_argument('--desktop', action='store_true')
     p.add_argument('--stall', action='store_true', help='make the disk silent for a while, it must recover')
     p.add_argument('--mouse', action='store_true')
     p.add_argument('--off', action='store_true')
@@ -266,6 +390,8 @@ def main():
         time.sleep(40)
         m.shot('3-desktop')
         m.run('ps ax | tail -n 40', 30)
+        if a.desktop:
+            desktop(m, check)
 
     if up and a.io:
         m.run('df -k; id; mount', 60)

@@ -29,6 +29,8 @@ int pdai_open(pdai_session **session);
 int pdai_open_as(pdai_session **session, const char *user, const char *password);
 // copies the bundle at src to dest, which must be /Applications/<Name>.app and not exist yet
 int pdai_copy(pdai_session *session, const char *src, const char *dest);
+// from another thread: the pdai_copy under way stops at once, leaves nothing and gives ECANCELED
+void pdai_cancel(pdai_session *session);
 // removes the bundle /Applications/<Name>.app
 int pdai_remove(pdai_session *session, const char *path);
 void pdai_close(pdai_session *session);

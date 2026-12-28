@@ -29,6 +29,7 @@ jobs:
           - { name: ehci-8g, args: "--bus ehci --mem 8192 --login --mouse --off --sticks fat32-mbr.img fat32-plain.img" }
           - { name: xhci-2g, args: "--bus xhci --mem 2048 --stall" }
           - { name: xhci-8g, args: "--bus xhci --mem 8192 --cpu Haswell-noTSX,vendor=GenuineIntel --login --mouse --off --sticks fat32-mbr.img fat32-plain.img" }
+          - { name: desktop, args: "--bus sata --mem 4096 --login --desktop" }
           - { name: exfat, args: "--bus xhci --mem 4096 --login --sticks exfat-mbr.img exfat-plain.img" }
     steps:
       - name: Make room

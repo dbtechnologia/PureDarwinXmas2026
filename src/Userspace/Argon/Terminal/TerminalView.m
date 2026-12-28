@@ -1764,6 +1764,30 @@ static BOOL isWordCharacter(uint32_t c)
 {
     if ([self reportsMouse:event])
         [self reportMouse:event button:3 pressed:YES];
+    else
+        [super rightMouseDown:event];
+}
+
+- (NSMenu *)menuForEvent:(NSEvent *)event
+{
+    NSMenu *menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+
+    // a program that follows the mouse gets the click
+    if ([self reportsMouse:event])
+        return nil;
+    [[self window] makeFirstResponder:self];
+    [menu addItemWithTitle:NSLocalizedString(@"Copy", @"") action:@selector(copy:) keyEquivalent:@""];
+    [menu addItemWithTitle:NSLocalizedString(@"Paste", @"") action:@selector(paste:) keyEquivalent:@""];
+    [menu addItemWithTitle:NSLocalizedString(@"Select All", @"") action:@selector(selectAll:) keyEquivalent:@""];
+    [menu addItem:[NSMenuItem separatorItem]];
+    [menu addItemWithTitle:NSLocalizedString(@"Clear to Start", @"") action:@selector(clearScrollback:) keyEquivalent:@""];
+    [menu addItem:[NSMenuItem separatorItem]];
+    [menu addItemWithTitle:NSLocalizedString(@"Bigger", @"") action:@selector(biggerFont:) keyEquivalent:@""];
+    [menu addItemWithTitle:NSLocalizedString(@"Smaller", @"") action:@selector(smallerFont:) keyEquivalent:@""];
+    [menu addItem:[NSMenuItem separatorItem]];
+    [menu addItemWithTitle:NSLocalizedString(@"New Tab", @"") action:@selector(newTab:) keyEquivalent:@""];
+    [menu addItemWithTitle:NSLocalizedString(@"Close Tab", @"") action:@selector(closeTab:) keyEquivalent:@""];
+    return menu;
 }
 
 - (void)rightMouseUp:(NSEvent *)event
