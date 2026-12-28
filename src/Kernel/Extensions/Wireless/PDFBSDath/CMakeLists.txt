@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: MIT
-# freebsd ath (atheros ar5212 to ar9287 pci and pcie wifi cards) on fbsdkpi and net80211
+# freebsd ath (atheros ar5212 to ar9287, ar938x, ar9485, ar946x, ar9565 and ar958x pci and pcie wifi cards) on fbsdkpi and net80211
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../../fbsdkpi/fbsdkpi.cmake")
 
 set(PDFBSDATH_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/glue.c")
 # the ath_main, ath_hal, ath_rate and ath_dfs module sources from freebsd's sys/modules makefiles, without
-# the ar5210, ar5211 and ar9300 chips
+# the ar5210 and ar5211 chips
 foreach(src
     if_ath.c
     if_ath_debug.c
@@ -90,6 +90,30 @@ foreach(src
     ath_hal/ar9002/ar9287_cal.c
     ath_hal/ar9002/ar9287_olc.c
     ath_hal/ar9002/ar9287_reset.c
+    ath_hal/ar9300/ar9300_ani.c
+    ath_hal/ar9300/ar9300_attach.c
+    ath_hal/ar9300/ar9300_beacon.c
+    ath_hal/ar9300/ar9300_eeprom.c
+    ath_hal/ar9300/ar9300_freebsd.c
+    ath_hal/ar9300/ar9300_gpio.c
+    ath_hal/ar9300/ar9300_interrupts.c
+    ath_hal/ar9300/ar9300_keycache.c
+    ath_hal/ar9300/ar9300_mci.c
+    ath_hal/ar9300/ar9300_misc.c
+    ath_hal/ar9300/ar9300_paprd.c
+    ath_hal/ar9300/ar9300_phy.c
+    ath_hal/ar9300/ar9300_power.c
+    ath_hal/ar9300/ar9300_radar.c
+    ath_hal/ar9300/ar9300_radio.c
+    ath_hal/ar9300/ar9300_recv.c
+    ath_hal/ar9300/ar9300_recv_ds.c
+    ath_hal/ar9300/ar9300_reset.c
+    ath_hal/ar9300/ar9300_spectral.c
+    ath_hal/ar9300/ar9300_stub.c
+    ath_hal/ar9300/ar9300_stub_funcs.c
+    ath_hal/ar9300/ar9300_timer.c
+    ath_hal/ar9300/ar9300_xmit.c
+    ath_hal/ar9300/ar9300_xmit_ds.c
     )
     list(APPEND PDFBSDATH_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/dev/ath/${src}")
 endforeach()

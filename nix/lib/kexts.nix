@@ -139,7 +139,7 @@ in
   # freebsd iwn for the intel 1000 to 6000 series iwlwifi only drives with dvm, aux KC like rtwn
   { name = "PDFBSDiwn.kext"; dir = "PDFBSDiwn"; headers = [ "IO80211Family" "IOPCIFamily" ]; extra = fbsdkpi;
     arches = x86; kc = [ ]; }
-  # freebsd ath for the atheros ar5212 to ar9287 cards, aux KC like rtwn
+  # freebsd ath for the atheros ar5212 to ar958x cards, aux KC like rtwn
   { name = "PDFBSDath.kext"; dir = "PDFBSDath"; headers = [ "IO80211Family" "IOPCIFamily" ]; extra = fbsdkpi;
     arches = x86; kc = [ ]; }
   # freebsd ath10k for the qualcomm atheros qca6174, qca9377 and qca98xx to qca99xx cards, aux KC like rtwn

@@ -8,6 +8,11 @@ file the file wins. This file keeps the licence text and the holders named in th
 headers together in one place.
 
 Copyright holders named in the file headers:
+  Copyright (c) 2010-2011 Atheros Communications Inc.
+  Copyright (c) 2011-2012 Qualcomm Atheros Inc.
+  Copyright (c) 2012, 2013 Adrian Chadd <adrian@FreeBSD.org>.
+  Copyright (c) 2013 Qualcomm Atheros Inc.
+  Copyright (c) 2013 Qualcomm Atheros, Inc.
   Copyright (c) 2002-2005 Atheros Communications, Inc.
   Copyright (c) 2002-2005 Sam Leffler, Errno Consulting
   Copyright (c) 2002-2008 Atheros Communications, Inc.
