@@ -47,6 +47,8 @@ Not wired yet: CD and DVD drives, microphones through AudioQueue, compressed for
 
 Applications tell each other when they launch, become active, hide or quit through `notify(3)`: `org.puredarwin.appkit.launched`, `org.puredarwin.appkit.active` (its state is the active process) and `org.puredarwin.appkit.app.<pid>` (what an application says about itself, and the commands `NSRunningApplication` sends it). `CoreWLAN` hears of Wi-Fi changes through `org.puredarwin.wifi.changed`.
 
+What has failed so far, why, and what fixed it is listed in [PROBLEMAS.md](PROBLEMAS.md) (in Portuguese).
+
 ## Updating an installed system
 
 Installed systems and disk images with an ext4 root keep each system in `/nix/store`. `pd-update switch` moves to the latest one of the stream, `pd-update rollback` goes back, and `pd-update list` shows what is there. Changes made in `/etc` are kept, the system's own version is then beside the file as `<name>.pd-new`.

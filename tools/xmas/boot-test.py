@@ -512,8 +512,9 @@ def main():
     stalled = None
     if up and a.stall:
         stalled = len(m.text())
-        # at this rate 64 KiB take 11 seconds, longer than the 8 the drivers wait for a read. It must not be much longer: the reset makes the emulator drop the request, and the whole machine
-        # stands still until that request is through
+        # at this rate 64 KiB take 11 seconds, longer than the 8 the drivers wait for a read. It must not be much
+        # longer: the reset makes the emulator drop the request, and the whole machine stands still until that
+        # request is through
         m.hmp('block_set_io_throttle system 6000 0 0 0 0 0')
         threading.Timer(40, lambda: m.hmp('block_set_io_throttle system 0 0 0 0 0 0')).start()
         # what is read may be in memory already, what is written and synced has to reach the disk
