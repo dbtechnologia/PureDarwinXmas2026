@@ -863,6 +863,7 @@ bool RavynXHCIPort::start(IOService *provider)
     bzero(fHubs, sizeof(fHubs));
     bzero(fPortOccupied, sizeof(fPortOccupied));
     bzero(fResetTries, sizeof(fResetTries));
+    bzero((void *)fPortRecovering, sizeof(fPortRecovering));
 
     fUSBBus = OSTypeAlloc(RavynXHCIUSBBus);
     if (fUSBBus && !fUSBBus->initWithPort(this)) {
@@ -1666,6 +1667,8 @@ void RavynXHCIPort::hotplugLoop()
 {
     while (fHotplugRunning) {
         for (UInt32 p = 0; p < fMaxPorts && p < 64; p++) {
+            // a warm reset drops the connection for a moment, the disk on the port must outlive it
+            if (fPortRecovering[p]) continue;
             UInt32 portsc = portRead32(p, XHCI_PORTSC);
             bool connected = (portsc & XHCI_PORTSC_CCS) != 0;
 
@@ -1784,6 +1787,19 @@ void RavynXHCIPort::handleRootPortDisconnect(UInt32 port0based, UInt32 portsc)
     disconnectUSBDevices(port0based, 0, 0);
 }
 
+// firmware may leave link power management on, and those bits survive a controller reset. a stick whose
+// link sleeps between the command and the data can then never send it, so the link stays awake
+void RavynXHCIPort::disableLinkPM(UInt32 port0based)
+{
+    UInt32 pmsc = portRead32(port0based, XHCI_PORTPMSC);
+    bool usb3 = fPortMajorRev[port0based] == 3;
+    UInt32 off = usb3 ? XHCI_PORTPMSC_U1U2_TIMEOUTS : XHCI_PORTPMSC_USB2_HLE;
+    if (pmsc == 0xFFFFFFFFU || !(pmsc & off)) return;
+    portWrite32(port0based, XHCI_PORTPMSC, pmsc & ~off);
+    XHCI_Log("Port %u: link power management was on, portpmsc %08x -> %08x", port0based, pmsc,
+             portRead32(port0based, XHCI_PORTPMSC));
+}
+
 bool RavynXHCIPort::resetAndEnumeratePort(UInt32 port0based)
 {
     UInt32 portsc = portRead32(port0based, XHCI_PORTSC);
@@ -1868,6 +1884,7 @@ enumerate:
     }
     UInt32 speed = preservedSpeed ? preservedSpeed : XHCI_PORTSC_SPEED(livePortsc);
     XHCI_Log("Port %u enabled, speed=%u", port0based, speed);
+    disableLinkPM(port0based);
 
     if (speed == 0) {
         // skip an invalid port speed ID. Enable Slot on such a port times out and leaves stale ring state
@@ -3026,6 +3043,8 @@ void RavynXHCIPort::logBOTState(const char *why)
 
 // flash sticks can take seconds to commit a write before they send the csw
 #define kBOTDataTimeoutMs 20000
+// a read has nothing to commit: a stick silent for this long is stuck, and a read can be sent again safely
+#define kBOTReadTimeoutMs 8000
 
 // the cached buffer when len fits, allocated on first use, else a one-off one
 IOBufferMemoryDescriptor *RavynXHCIPort::botBuffer(IOBufferMemoryDescriptor **cache, UInt32 cacheLen, UInt32 len)
@@ -3129,6 +3148,7 @@ IOReturn RavynXHCIPort::botTransferLocked(UInt32 slotId,
     uint64_t tp = mach_absolute_time(), tn;
 #define BOT_PHASE(i) do { tn = mach_absolute_time(); gBOTProf.t[i] += tn - tp; tp = tn; } while (0)
     UInt8 cc = 0;
+    const UInt32 dataTimeoutMs = dataIn ? kBOTReadTimeoutMs : kBOTDataTimeoutMs;
     bool ok = bulkTransfer(slotId, m.bulkOutEp, false, cbwMem, sizeof(*cbw), 2000, NULL, &cc);
     botBufferDone(&fBOTCBWMem, cbwMem);
     BOT_PHASE(0);
@@ -3152,7 +3172,7 @@ IOReturn RavynXHCIPort::botTransferLocked(UInt32 slotId,
         if (direct) {
             bool leaked = false;
             ok = bulkTransferSegs(slotId, dataIn ? m.bulkInEp : m.bulkOutEp, dataIn, segs, nseg, NULL,
-                                  dataLen, kBOTDataTimeoutMs, &moved, &cc, &leaked);
+                                  dataLen, dataTimeoutMs, &moved, &cc, &leaked);
             if (leaked) {
                 // the controller may still write it, so the pages stay held
                 buffer->retain();
@@ -3170,7 +3190,7 @@ IOReturn RavynXHCIPort::botTransferLocked(UInt32 slotId,
             if (!dataIn && buffer) buffer->readBytes(bufOff, xferMem->getBytesNoCopy(), dataLen);
             else bzero(xferMem->getBytesNoCopy(), dataLen);
 
-            ok = bulkTransfer(slotId, dataIn ? m.bulkInEp : m.bulkOutEp, dataIn, xferMem, dataLen, kBOTDataTimeoutMs, &moved, &cc);
+            ok = bulkTransfer(slotId, dataIn ? m.bulkInEp : m.bulkOutEp, dataIn, xferMem, dataLen, dataTimeoutMs, &moved, &cc);
         }
         if (!ok && cc != TRB_CC_STALL) {
             XHCI_Log("BOT tag=%u data %s failed cc=%u", tag, dataIn ? "in" : "out", cc);
@@ -3223,6 +3243,7 @@ IOReturn RavynXHCIPort::botTransferLocked(UInt32 slotId,
         botBufferDone(&fBOTCSWMem, cswMem);
     }
     if (needReset) botResetRecovery(idx);
+    else m.failures = 0;
     BOT_PHASE(3);
 
     if (ret == kIOReturnSuccess && dataIn && buffer && xferMem) {
@@ -3292,8 +3313,10 @@ void RavynXHCIPort::botResetRecovery(UInt32 mscIndex)
     XHCI_Log("usbdisk%u reset recovery: reset %d, endpoints reconfigured cc=%u, clear in %d out %d",
             mscIndex, resetOk, cc, clearIn, clearOut);
 
-    // a stick that no longer answers its control endpoint only comes back through a port reset
-    if ((!resetOk || !clearIn || !clearOut) && !botPortReset(mscIndex))
+    // a stick that no longer answers its control endpoint only comes back through a port reset. one that
+    // does answer but fails the next command too is as stuck, the bulk-only reset did not reach what hangs
+    if (m.failures < 0xff) m.failures++;
+    if ((!resetOk || !clearIn || !clearOut || m.failures >= 2) && !botPortReset(mscIndex))
         XHCI_Log("usbdisk%u port reset failed, I/O to it now fails until it is replugged", mscIndex);
 }
 
@@ -3320,6 +3343,7 @@ bool RavynXHCIPort::botPortReset(UInt32 mscIndex)
     if (portsc & XHCI_PORTSC_RW1CS)
         portWrite32(port, XHCI_PORTSC, (portsc & ~XHCI_PORTSC_PR) & ~XHCI_PORTSC_PED);
     portsc = portRead32(port, XHCI_PORTSC);
+    fPortRecovering[port] = true;
     portWrite32(port, XHCI_PORTSC, ((portsc & ~XHCI_PORTSC_RW1CS) & ~XHCI_PORTSC_PED) | XHCI_PORTSC_PR);
     bool enabled = false;
     for (int i = 0; i < 500; i++) {
@@ -3328,10 +3352,26 @@ bool RavynXHCIPort::botPortReset(UInt32 mscIndex)
         IOSleep(2);
     }
     portWrite32(port, XHCI_PORTSC, (portsc & ~XHCI_PORTSC_PR) & ~XHCI_PORTSC_PED);
+    if (!enabled && fPortMajorRev[port] == 3) {
+        // a SuperSpeed link that a hot reset does not bring back is trained again by a warm one
+        portsc = portRead32(port, XHCI_PORTSC);
+        portWrite32(port, XHCI_PORTSC,
+                    ((portsc & ~XHCI_PORTSC_RW1CS) & ~XHCI_PORTSC_PED) | XHCI_PORTSC_WPR);
+        for (int i = 0; i < 1000; i++) {
+            IOSleep(2);
+            portsc = portRead32(port, XHCI_PORTSC);
+            if ((portsc & XHCI_PORTSC_PED) && !(portsc & XHCI_PORTSC_PR)) { enabled = true; break; }
+        }
+        portWrite32(port, XHCI_PORTSC, (portsc & ~XHCI_PORTSC_PR) & ~XHCI_PORTSC_PED);
+        XHCI_Log("usbdisk%u: warm reset of port %u, enabled=%d portsc=%08x", mscIndex, port, enabled, portsc);
+    }
+    // a link that is gone for good is picked up by the next hotplug pass
+    fPortRecovering[port] = false;
     if (!enabled || !(portsc & XHCI_PORTSC_CCS)) {
         XHCI_Log("usbdisk%u port reset: port %u not enabled, portsc=%08x", mscIndex, port, portsc);
         return false;
     }
+    disableLinkPM(port);
     // the device needs 10 ms after reset before it takes a SET_ADDRESS (usb 2.0 9.2.6.3)
     IOSleep(20);
 

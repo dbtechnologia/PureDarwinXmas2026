@@ -96,6 +96,7 @@ private:
         UInt16   bulkOutMaxPacket;
         UInt8    bulkInBurst;    // SuperSpeed companion bMaxBurst, 0 below SuperSpeed
         UInt8    bulkOutBurst;
+        UInt8    failures;       // recoveries since the last command that worked
     };
 
     // a bulk or interrupt endpoint with its own ring and queued async transfers
@@ -191,6 +192,7 @@ private:
     // hotplug: set once a root port has had enumeration attempted, so the poll thread doesn't repeat
     // Enable Slot/Address Device for one connect. cleared when CCS drops
     bool                   fPortOccupied[64];
+    volatile bool fPortRecovering[64];  // a port reset is bringing a disk back, hotplug leaves the port alone
     UInt8                  fResetTries[64];
     uint64_t               fVbusOnAt;
     volatile bool          fHotplugRunning;
@@ -437,6 +439,7 @@ private:
     // bulk-only mass storage reset recovery (bot 5.3.4)
     void botResetRecovery(UInt32 mscIndex);
     bool botPortReset(UInt32 mscIndex);
+    void disableLinkPM(UInt32 port0based);
     void abortCommandRing(unsigned type);
     IOBufferMemoryDescriptor *botBuffer(IOBufferMemoryDescriptor **cache, UInt32 cacheLen, UInt32 len);
     void botBufferDone(IOBufferMemoryDescriptor **cache, IOBufferMemoryDescriptor *mem);

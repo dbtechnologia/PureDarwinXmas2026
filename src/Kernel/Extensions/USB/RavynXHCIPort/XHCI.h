@@ -80,6 +80,10 @@
 #define XHCI_PORTPMSC 0x04
 #define XHCI_PORTLI   0x08
 
+// PORTPMSC: U1 and U2 inactivity timeouts on a USB3 port, hardware LPM enable on a USB2 one (xhci 1.2 5.4.9)
+#define XHCI_PORTPMSC_U1U2_TIMEOUTS 0xFFFFU
+#define XHCI_PORTPMSC_USB2_HLE      (1U << 16)
+
 #define XHCI_PORTSC_CCS   (1U << 0)  // current connect status
 #define XHCI_PORTSC_PED   (1U << 1)  // port enabled/disabled
 #define XHCI_PORTSC_PR    (1U << 4)  // port reset
