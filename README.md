@@ -36,6 +36,14 @@ macOS hosts build components, including the kernel and libSystem, but not images
 
 See [Getting Started](https://www.puredarwin.org/handbook/getting-started.html) for the full version.
 
+## What starts when
+
+- **Before launchd**, from the boot kernel collection (`nix/lib/kc-kexts.nix`): USB controllers, keyboards and disks, AHCI and NVMe, Bluetooth over USB, HD Audio, USB audio and cameras, and the wired network. The loader has room for about 2 MB more, so graphics and the larger Wi-Fi drivers are not in it.
+- **Before the system daemons**, from the auxiliary kernel collection, loaded by `/etc/rc.server`: graphics and the other Wi-Fi drivers. A driver that hangs there holds the boot for 10 seconds at most. The boot argument `-noaux` starts without them.
+- **After that**, the daemons for sound, Bluetooth and joining a known Wi-Fi network, then the login window.
+
+Not wired yet: CD and DVD drives, microphones through AudioQueue, compressed formats in `NSSound`, `CoreBluetooth` and `IOBluetooth` for apps, Wi-Fi events in `CoreWLAN`, and the sleep and wake notifications of `NSWorkspace`.
+
 ## Updating an installed system
 
 Installed systems and disk images with an ext4 root keep each system in `/nix/store`. `pd-update switch` moves to the latest one of the stream, `pd-update rollback` goes back, and `pd-update list` shows what is there. Changes made in `/etc` are kept, the system's own version is then beside the file as `<name>.pd-new`.
