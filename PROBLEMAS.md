@@ -25,6 +25,9 @@ Como anotar:
 | [USB-5](#usb-5-pendrive-que-para-de-responder) | Pendrive que para de responder | Resolvido no emulador, falta o Mac mini |
 | [USB-6](#usb-6-metade-dos-movimentos-do-mouse-se-perde) | Metade dos movimentos do mouse se perde | Resolvido no emulador, falta o Dell |
 | [FS-1](#fs-1-pendrive-exfat-ou-ntfs-é-ignorado) | Pendrive exFAT ou NTFS é ignorado | exFAT resolvido no emulador, NTFS aberto |
+| [MEM-1](#mem-1-a-máquina-trava-quando-a-ram-enche) | A máquina trava quando a RAM enche | Resolvido no emulador, falta o Dell |
+| [MEM-2](#mem-2-a-máquina-trava-quando-ram-e-disco-enchem) | A máquina trava quando RAM e disco enchem | Resolvido no emulador |
+| [MEM-3](#mem-3-a-memória-de-vídeo-da-hd-3000-fica-presa-na-ram) | A memória de vídeo da HD 3000 fica presa na RAM | Só compilado, falta o Dell |
 | [BOOT-1](#boot-1-som-bluetooth-e-wi-fi-aparecem-tarde) | Som, Bluetooth e Wi-Fi aparecem tarde | Resolvido no emulador |
 | [APP-1](#app-1-um-aplicativo-fecha-sozinho-ao-usar-certas-funções) | Um aplicativo fecha sozinho ao usar certas funções | Resolvido no emulador, nem todos os métodos testados |
 | [APP-2](#app-2-aplicativos-não-percebem-os-outros) | Aplicativos não percebem os outros | Só compilado |
@@ -114,6 +117,43 @@ Partes: `AppleUSBEHCI` (USB 2), `RavynXHCIPort` (USB 3), `IOUSBMassStorage` (pen
 - **Causa:** só havia driver de FAT32. Cartões e pendrives acima de 32 GB vêm em exFAT.
 - **Solução:** `exfat.kext` e `exfat.fs`, só leitura. Commit `938d942db`. NTFS continua sem driver.
 - **Provas:** `xmas-boot.yml`, caso `exfat`, execuções 52285214192 e 52386848707.
+
+## Memória
+
+Partes: `osfmk/vm` do XNU (compressão e swap), `ext4` (arquivos de swap), `fbsdkpi` (memória do driver Intel).
+`pd-gfxinfo` mostra o estado na seção "memory".
+
+### MEM-1: A máquina trava quando a RAM enche
+
+- **Sintoma:** com mais dados do que RAM, tudo para de responder, sem mensagem.
+- **Causa (provada no QEMU):** o swap nunca funcionou. A pasta que o kernel usa não existia, e o swap começa desligado:
+  no macOS o `launchd` o liga, aqui ninguém ligava. O kernel comprimia a memória até o fim e ficava esperando.
+- **Solução:** `rc.server` cria `/private/var/vm` e define `vm.swapfileprefix`, e isso liga o swap (`3f0cf70f2`). O
+  `ext4` reserva todos os blocos do arquivo ao criá-lo, para gravar sem precisar de memória nova (`9fdbe5005`).
+- **Provas:** imagem mínima com 1 GB de RAM e 12 cópias de 100 MB: todas voltaram iguais. `boot-test.py --swap`.
+
+### MEM-2: A máquina trava quando RAM e disco enchem
+
+- **Sintoma:** a máquina para e o log repete "vnode_setsize for swap files failed: 28". Caso `sata`, execução
+  52386848707.
+- **Causa (provada no QEMU):** sem onde guardar memória, o kernel só fecha um programa que ocupe mais da metade dela ou
+  que o macOS tenha marcado. Aqui nada marca os programas, e todos ficavam esperando.
+- **Solução:** o kernel fecha o maior programa, primeiro entre os do usuário, e passa ao próximo se ele não conseguir
+  sair. Escreve "out of memory and swap, killing" com o nome. A falha ao criar o arquivo é dita uma vez. Commit
+  `9f102faf8`.
+- **Provas:** imagem mínima com 1 GB de RAM e sem espaço para swap: 13 de 18 cópias fechadas, 5 voltaram iguais e o
+  shell respondeu.
+- **Falta:** avisar na tela qual programa foi fechado. Por enquanto só o log diz.
+
+### MEM-3: A memória de vídeo da HD 3000 fica presa na RAM
+
+- **Sintoma:** o que os programas desenharam ocupa a RAM até serem fechados, mesmo sem uso.
+- **Causa (provada no código):** as páginas do driver nunca saíam da RAM, ele não era avisado de pouca memória e
+  supunha 4 GB.
+- **Solução:** com pouca RAM, o que a placa não usa vai para memória que pode ir ao swap, e volta no próximo uso.
+  Commit `c5218d2c8`. A HD 3000 não tem memória própria e alcança até 2048 MB da RAM.
+- **Provas:** só o código que guarda e devolve as páginas, fora do kernel. O QEMU não tem HD 3000.
+- **No Dell:** `pd-gfxinfo` depois de abrir muitas janelas.
 
 ## Boot
 
