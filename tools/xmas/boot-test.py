@@ -247,13 +247,13 @@ def desktop(m, check):
         time.sleep(1)
 
     # Finder: another program opens a folder in it, a list, the bars, then a new folder
-    m.run('cd; mkdir -p xmas; echo one > xmas/a.txt; echo two > xmas/b.txt; open xmas', 30)
+    m.run('cd; mkdir -p xmas; for a in One Two; do mkdir -p xmas/$a.app; echo $a > xmas/$a.app/data; done; open xmas', 30)
     icons = settle('6-2-finder-icons', 6)
     check(differ(before, icons) > 20000, 'a folder opened by another program shows in Finder')
     m.key('meta_l-2')
     check(differ(icons, settle('6-3-finder-list')) > 2000, 'Finder shows a list')
 
-    # a file into /Applications takes the password. The dialog goes small and comes back, a cancel leaves nothing
+    # apps into /Applications take the password. The dialog goes small and comes back, a cancel leaves nothing
     m.key('meta_l-a')
     m.key('meta_l-c')
     m.run('open /Applications', 30)
@@ -271,7 +271,7 @@ def desktop(m, check):
         time.sleep(3)
         check(not asking(), 'closing the password dialog cancels at once')
         out = m.run('ls /Applications', 30)
-        check(out is not None and 'a.txt' not in out and 'b.txt' not in out, 'a cancelled copy leaves nothing')
+        check(out is not None and 'One.app' not in out and 'Two.app' not in out, 'a cancelled copy leaves nothing')
 
         # a wrong password, and the right one right after it
         m.click(0.5, 0.5)
@@ -285,9 +285,22 @@ def desktop(m, check):
         m.key('ret')
         time.sleep(15)
         m.picture('6-8-password-right')
-        out = m.run('ls /Applications', 30) or ''
-        check('a.txt' in out and 'b.txt' in out, 'the right password after a wrong one is taken and the copy is made')
+        out = m.run('cat /Applications/One.app/data /Applications/Two.app/data', 30) or ''
+        check(bool(re.search(r'One\s+Two', out)), 'the right password after a wrong one is taken and the copy is made')
         check(not asking(), 'the password dialog is gone afterwards')
+
+        # anything that is not an app is refused there, and before a password is typed for it
+        m.run('cd; mkdir -p text; echo text > text/a.txt; open text', 30)
+        time.sleep(5)
+        m.key('meta_l-a')
+        m.key('meta_l-c')
+        m.run('open /Applications', 30)
+        time.sleep(5)
+        m.key('meta_l-v')
+        settle('6-8-text-refused', 5)
+        check(not asking(), 'a text file for /Applications is refused without asking for the password')
+        m.key('ret')
+        time.sleep(2)
 
     # the Dock on the left, which the session starts again after a kill, then hidden
     m.key('meta_l-w')
@@ -301,7 +314,7 @@ def desktop(m, check):
     m.click(0, 0.5)
     check(differ(hidden, settle('6-12-dock-shown'), 0, 0.3, 0.05, 0.7) > 2000, 'the pointer at the edge brings the Dock back')
     m.run('defaults delete org.puredarwin.Dock Position; defaults delete org.puredarwin.Dock AutoHide; killall -9 Dock; '
-          'rm -rf ~/xmas', 30)
+          'rm -rf ~/xmas ~/text', 30)
     m.key('esc')
 
 

@@ -1626,7 +1626,8 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
     NSArray *paths = [self selectedPaths];
     NSAlert *alert;
 
-    if ([paths count] == 0)
+    if ([paths count] == 0 ||
+        [self refusedByHelper:paths into:_path message:NSLocalizedString(@"“%@” couldn’t be deleted.", @"")])
         return;
     alert = [[[NSAlert alloc] init] autorelease];
     [alert setAlertStyle:NSWarningAlertStyle];
@@ -1816,6 +1817,24 @@ static void reloadWindowsShowing(NSString *folder, NSArray *made)
     }
 }
 
+// the helper that may change /Applications takes apps and nothing else, which is said before anyone types a password
+- (BOOL)refusedByHelper:(NSArray *)paths into:(NSString *)folder message:(NSString *)message
+{
+    if (!FinderNeedsHelper(folder))
+        return NO;
+    for (NSString *path in paths) {
+        struct stat st;
+
+        if ([[path pathExtension] isEqualToString:@"app"] && stat([path fileSystemRepresentation], &st) == 0 && S_ISDIR(st.st_mode))
+            continue;
+        FinderShowError([self window], [NSString stringWithFormat:message, [path lastPathComponent]],
+                        [NSError errorWithDomain:NSCocoaErrorDomain code:0 userInfo:@{
+                            NSLocalizedDescriptionKey: NSLocalizedString(@"The administrator’s helper only adds and removes apps there.", @"") }]);
+        return YES;
+    }
+    return NO;
+}
+
 // a move on one disk is a rename and happens now, copies and moves between disks run in the background. A name already
 // there gets a number, or the suffix for a duplicate
 - (void)transferPaths:(NSArray *)paths into:(NSString *)folder suffix:(NSString *)suffix move:(BOOL)move
@@ -1850,7 +1869,9 @@ static void reloadWindowsShowing(NSString *folder, NSArray *made)
         [sources addObject:path];
         [dests addObject:dest];
     }
-    if ([sources count] == 0)
+    if ([sources count] == 0 ||
+        [self refusedByHelper:sources into:folder message:move ? NSLocalizedString(@"“%@” couldn’t be moved.", @"")
+                                                               : NSLocalizedString(@"“%@” couldn’t be copied.", @"")])
         return;
     if (quick) {
         NSString *failed = nil;
