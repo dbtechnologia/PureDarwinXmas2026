@@ -36,6 +36,9 @@
 , swiftFoundationOverlay
 # the framework source directories by name, e.g. CoreMedia = ./src/Frameworks/CoreMedia
 , srcs
+, wifiSrc ? ../../../src/Userspace/CLI/Network/wifiutil
+, wifiHeaders ? ../../../src/Kernel/Extensions/Wireless/IO80211Family
+, cryptoHeaders ? ../../../src/Libraries/CommonCrypto/include
 , targetTriple ? "x86_64-apple-darwin20.4"
 }:
 
@@ -223,14 +226,18 @@ let
     $CC $CFLAGS -c ${srcs.MediaToolbox}/MediaToolbox.c -o MediaToolbox.o
     $CC $LDFLAGS $(fw MediaToolbox) MediaToolbox.o -lCoreMedia -lCoreFoundation -lSystem -o MediaToolbox
 
-    # frameworks Chromium-based apps link: vDSP in C, and services with no backend here (speech, Bluetooth LE, Wi-Fi,
+    # frameworks Chromium-based apps link: vDSP in C, and services with no backend here (speech, Bluetooth LE,
     # smart cards, directory nodes, the store, ML models), CoreImage over QuartzCore's CIImage
     $CC $CFLAGS -O3 -c ${srcs.Accelerate}/Accelerate.c -o Accelerate.o
     $CC $LDFLAGS $(fw Accelerate) Accelerate.o -lSystem -o Accelerate
     ${lib.concatMapStringsSep "\n" (f: ''
       $CC $CFLAGS -x objective-c -c ${srcs.${f}}/${f}.m -o ${f}.o
       $CC $LDFLAGS $(fw ${f}) ${f}.o -lFoundation -lCoreFoundation -lobjc -lSystem -o ${f}
-    '') [ "ImageCaptureCore" "CoreBluetooth" "CoreML" "CoreWLAN" "CryptoTokenKit" "OpenDirectory" "SafariServices" "QuickLookUI" "Photos" "ExceptionHandling" "OSAKit" "QTKit" "GLKit" ]}
+    '') [ "ImageCaptureCore" "CoreBluetooth" "CoreML" "CryptoTokenKit" "OpenDirectory" "SafariServices" "QuickLookUI" "Photos" "ExceptionHandling" "OSAKit" "QTKit" "GLKit" ]}
+    # CoreWLAN over the Wi-Fi code the command line and the menu bar share, its symbols kept out of the framework's
+    $CC $CFLAGS -fvisibility=hidden -I${wifiHeaders} -I${cryptoHeaders} -c ${wifiSrc}/pdwifi.c -o pdwifi.o
+    $CC $CFLAGS -I${wifiSrc} -x objective-c -c ${srcs.CoreWLAN}/CoreWLAN.m -o CoreWLAN.o
+    $CC $LDFLAGS $(fw CoreWLAN) CoreWLAN.o pdwifi.o -lFoundation -lCoreFoundation -lobjc -lSystem -o CoreWLAN
     $CC $CFLAGS -x objective-c -c ${srcs.StoreKit}/StoreKit.m -o StoreKit.o
     $CC $LDFLAGS $(fw StoreKit) StoreKit.o ${swiftAppObjects}/lib/StoreKit.o $SWIFTLIBS -lFoundation -lCoreFoundation -lobjc -lSystem -o StoreKit
     # WidgetKit: Swift only
