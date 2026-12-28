@@ -306,7 +306,7 @@ let
     ];
     # every drm firmware family and the command line and build tools no longer fit the wayland-minimal root
     # perl and its library take about 70 MB of that
-    rootMB = old.rootMB + 1500;
+    rootMB = old.rootMB + 1800;
     # no serial=3 or fbsdkpi_debug=1: with a serial argument the compositor logs to /dev/console from its main
     # thread, and every driver message waits for a port most laptops do not have
     bootArgs = "-v debug=0x210 -nogzalloc_mode keepsyms=1 gopconsole=1 -noprogress csr-active-config=0x23 dtrace_kernel_symbol_mode=1 pdnouveau=1";
