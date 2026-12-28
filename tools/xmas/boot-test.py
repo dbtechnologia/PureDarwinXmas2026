@@ -432,7 +432,18 @@ def swap(m, check):
     check('swapfile0' in out, 'the kernel made a swap file')
     check(bool(used) and float(used.group(1)) > 50, 'memory was written to swap')
     check(out.count('intact') == n, f'what {n} copies held came back the same')
-    m.run('rm -f held held.sum; sysctl vm.swapusage', 60)
+
+    # the same with the disk full as well: something has to be killed, and the rest has to go on
+    m.run("free=$(df -k / | awk 'END { print int($4 / 1024) }'); "
+          'dd if=/dev/zero of=fill bs=1048576 count=$((free - 300)); sync; df -k /', 900)
+    total = re.search(r'total = ([\d.]+)M', m.run('sysctl vm.swapusage', 60) or '')
+    n = (m.a.mem + int(float(total.group(1)) if total else 0) + 1024) // 100
+    mark = len(m.text())
+    out = m.run(f'for i in $(seq {n}); do ( dd if=held bs=104857600 2>/dev/null | '
+                '( sleep $((90 + i * 5)); cksum ) | cmp -s - held.sum && echo in""tact ) & done; wait', 2400)
+    check(out is not None, 'the system goes on when memory and disk are full')
+    check(b'out of memory and swap, killing' in m.text(mark), 'the biggest program was killed for it')
+    m.run('rm -f held held.sum fill; sysctl vm.swapusage; df -k /', 120)
 
 
 def main():
@@ -504,6 +515,7 @@ def main():
             print(sums(before), sums(after))
             check(len(sums(before)) == 8 and sums(before) == sums(after),
                   'checksums read from the disk after the reset match')
+        m.run('cd; rm -f t1 t2 t3 t4 c1 c2 c3 c4; sync; df -k /', 120)
         m.shot('4-after-reset')
 
     if up:
