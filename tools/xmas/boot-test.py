@@ -232,8 +232,10 @@ def main():
     stalled = None
     if up and a.stall:
         stalled = len(m.text())
-        m.hmp('block_set_io_throttle system 0 0 0 1 0 0')
-        threading.Timer(25, lambda: m.hmp('block_set_io_throttle system 0 0 0 0 0 0')).start()
+        # 512 bytes a second: the read after the next one gets no answer until the limit goes away. A limit on
+        # the number of reads only makes each take a second, and the driver waits 5
+        m.hmp('block_set_io_throttle system 512 0 0 0 0 0')
+        threading.Timer(13, lambda: m.hmp('block_set_io_throttle system 0 0 0 0 0 0')).start()
         # files nothing has read yet, so the reads reach the disk
         ok = m.run('cat /System/Library/Extensions/*/Contents/MacOS/* | cksum; ls -lR /usr/lib /usr/share | cksum', 240)
         during = m.text(stalled)
