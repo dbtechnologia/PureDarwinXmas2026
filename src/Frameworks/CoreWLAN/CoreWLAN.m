@@ -303,6 +303,7 @@ extern uint32_t notify_cancel(int token);
 
 @interface CWWiFiClient : NSObject {
     id _delegate;
+@private
     unsigned _events; // a bit for each type that is monitored
     int _token;
     BOOL _power;
