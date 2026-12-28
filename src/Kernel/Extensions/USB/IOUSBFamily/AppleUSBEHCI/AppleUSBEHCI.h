@@ -47,6 +47,37 @@ enum {
     kEHCIAddrLive     = 2,
 };
 
+// A read that waits for the device to have something to say: every interrupt read, and the bulk reads that a
+// driver such as Bluetooth keeps out. Each has its own queue head in the periodic schedule, so it takes no
+// turns with disks and is not stopped and restarted while a report is on its way
+enum {
+    kEHCIInSlots = 32,
+    kEHCIInSlotMaxLength = 4 * 4096,    // what one page-aligned qTD holds
+
+    kEHCIInSlotFree    = 0,
+    kEHCIInSlotWaiting = 1,             // behind another read of the same endpoint
+    kEHCIInSlotArmed   = 2,
+};
+
+struct EHCIInSlot
+{
+    EHCIQueueHeadSharedPtr qh;
+    EHCIGeneralTransferDescriptorSharedPtr td;
+    USBPhysicalAddress32 tdPhys;
+    IOBufferMemoryDescriptor *mem;      // kept for the next read
+    IOMemoryDescriptor *buffer;         // the caller's, retained
+    IOUSBCompletion completion;
+    UInt32 length;
+    UInt32 order;
+    UInt16 maxPacket;
+    UInt8 state;
+    UInt8 address;
+    UInt8 endpoint;
+    bool bulk;
+    bool async;
+    volatile bool aborted;
+};
+
 class AppleUSBEHCI : public IOUSBControllerV3
 {
     OSDeclareDefaultStructors(AppleUSBEHCI)
@@ -56,6 +87,7 @@ public:
     virtual bool start(IOService *provider);
     virtual void stop(IOService *provider);
     virtual void free();
+    virtual IOReturn message(UInt32 type, IOService *provider, void *argument = 0);
 
     virtual IOReturn UIMOpenPipe(USBDeviceAddress address, UInt8 speed, Endpoint *endpoint);
     virtual IOReturn UIMClosePipe(USBDeviceAddress address, Endpoint *endpoint);
@@ -64,6 +96,13 @@ public:
     virtual IOReturn UIMDeviceRequest(IOUSBDevRequest *request, USBDeviceAddress address);
     virtual IOReturn UIMReadWrite(IOMemoryDescriptor *buffer, USBDeviceAddress address,
                                   Endpoint *endpoint, bool isWrite);
+
+    using IOUSBControllerV3::Read;
+    virtual IOReturn Read(IOMemoryDescriptor *buffer, USBDeviceAddress address, Endpoint *endpoint,
+                          IOUSBCompletion *completion = 0);
+    virtual IOReturn Read(IOMemoryDescriptor *buffer, USBDeviceAddress address, Endpoint *endpoint,
+                          IOUSBCompletion *completion, UInt32 noDataTimeout, UInt32 completionTimeout,
+                          IOByteCount reqCount = 0);
 
     virtual IOReturn UIMInitialize(IOService *provider);
     virtual IOReturn UIMFinalize();
@@ -134,7 +173,8 @@ protected:
     UInt8 _rootHubPorts;
     // HCCPARAMS, kept because bit 0 decides whether CTRLDSSEGMENT is live.
     UInt32 _hccParams;
-    bool _uimInitialized;
+    volatile bool _uimInitialized;
+    IONotifier *_restartNotifier;
     IOBufferMemoryDescriptor *_asyncQHMem;
     EHCIAsyncQueueHeadPtr _asyncQH;
     USBPhysicalAddress32 _asyncQHPhys;
@@ -145,11 +185,11 @@ protected:
     volatile USBPhysicalAddress32 *_periodicList;
     USBPhysicalAddress32 _periodicListPhys;
     IOBufferMemoryDescriptor *_intrQHMem;
-    EHCIQueueHeadSharedPtr _intrQH;
-    USBPhysicalAddress32 _intrQHPhys;
     IOBufferMemoryDescriptor *_intrTDMem;
-    EHCIGeneralTransferDescriptorSharedPtr _intrTDPool;
-    USBPhysicalAddress32 _intrTDPoolPhys;
+    EHCIInSlot _inSlots[kEHCIInSlots];
+    IOLock *_inLock;                    // the slots
+    UInt32 _inOrder;
+    volatile bool _inThreadRunning;
     // address of the device on each root port, 0 when none
     UInt8 _portAddress[16];
     UInt8 _addrMaxPacket[128];
@@ -166,6 +206,7 @@ protected:
     UInt8 _addrParentPort[128];
     UInt8 _hubPortCount[128];
     UInt8 _hubPowerGoodMs[128];
+    bool _hubMultiTT[128];              // a transaction translator for each port, not one for all
     // enumeration attempts left on a hub port whose device failed to enumerate, refilled on a connect change
     UInt8 _hubPortRetries[128][16];
     UInt8 _intrDataToggle[128][16];
@@ -175,8 +216,6 @@ protected:
     // pdehcitrace=1 logs every bulk transfer
     UInt32 _bulkTrace;
     IOLock *_transferLock;
-    // control and bulk callers waiting for _transferLock, interrupt polling yields to them
-    volatile SInt32 _asyncWaiters;
     IODMACommand *_bulkDMA;
     UInt8 _nextAddress;
     bool _enumRunning;
@@ -190,6 +229,9 @@ protected:
     bool mapPlatformRegisters(IOService *provider);
     void claimBIOSOwnership(void);
     bool haltController(void);
+    void quiesce(void);
+    static IOReturn restartHandler(void *target, void *refCon, UInt32 messageType, IOService *service,
+                                   void *argument, vm_size_t size);
     bool resetController(void);
     bool setupAsyncSchedule(void);
     bool setupPeriodicSchedule(void);
@@ -206,8 +248,18 @@ protected:
     IOReturn waitForQTD(EHCIGeneralTransferDescriptorSharedPtr qtd,
                         UInt32 timeoutMs);
     IOReturn controlTransfer(USBDeviceAddress address, IOUSBDevRequest *request);
-    IOReturn interruptTransfer(IOMemoryDescriptor *buffer, USBDeviceAddress address,
-                               Endpoint *endpoint);
+    IOReturn submitControl(USBDeviceAddress address, IOUSBDevRequest *request);
+    IOReturn submitIn(IOMemoryDescriptor *buffer, USBDeviceAddress address, Endpoint *endpoint, UInt32 length,
+                      IOUSBCompletion *completion, EHCIInSlot **out);
+    IOReturn readIn(IOMemoryDescriptor *buffer, USBDeviceAddress address, Endpoint *endpoint, UInt32 length,
+                    UInt32 *moved);
+    bool armIn(EHCIInSlot *slot);
+    void armNextIn(UInt8 address, UInt8 endpoint, bool bulk);
+    void stopIn(EHCIInSlot *slot);
+    bool finishIn(EHCIInSlot *slot, IOReturn *ret, UInt32 *moved);
+    UInt8 *inToggle(const EHCIInSlot *slot);
+    static void inThreadEntry(void *arg, wait_result_t);
+    void inThreadLoop(void);
     IOReturn bulkTransfer(IOMemoryDescriptor *buffer, USBDeviceAddress address,
                           Endpoint *endpoint, bool isWrite);
     bool buildDirectChain(IOMemoryDescriptor *buffer, UInt32 length, UInt32 maxPacket, bool isWrite,
@@ -228,7 +280,8 @@ protected:
     UInt8 childOnHubPort(UInt8 hubAddr, UInt8 port);
     void removeDevice(UInt8 address);
     UInt32 qhSpeedCaps(USBDeviceAddress address, bool control);
-    UInt32 qhSplitCaps(USBDeviceAddress address, bool periodic);
+    UInt32 qhSplitCaps(USBDeviceAddress address);
+    bool isSplit(USBDeviceAddress address);
     UInt32 portRead32(UInt32 port);
     void portWrite32(UInt32 port, UInt32 value);
     void releaseAsyncSchedule(void);

@@ -3,8 +3,6 @@ add_kext_bundle(IOUSBHIDDriver.kext KERNEL_PRIVATE INFO_PLIST Info.plist
 set_property(TARGET IOUSBHIDDriver.kext PROPERTY OUTPUT_NAME IOUSBHIDDriver)
 
 target_sources(IOUSBHIDDriver.kext PRIVATE
-    IOUSBHIDKeyboard.cpp
-    IOUSBHIDMouse.cpp
     PDUSBHIDDevice.cpp
 )
 

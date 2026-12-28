@@ -6,6 +6,8 @@ on the serial port, the screen is saved as pictures. With --io the shell writes 
 page cache can hide, the machine is reset and the checksums are taken again. With --login a password is
 typed at the login window, which ends on the desktop. With --sticks FAT32 and exFAT sticks are plugged into the
 running system, which has to mount them under /Volumes, read them, write to the FAT32 ones and let go of them.
+With --mouse a USB mouse is plugged in, moved, pulled out and plugged in again. With --off, which needs --login for
+the password, the system is shut down at the end with the mouse still in, and the machine has to switch itself off.
 """
 import argparse, os, re, socket, subprocess, sys, threading, time
 
@@ -73,16 +75,7 @@ class Machine:
 
     def moved(self):
         """What the system disk has read and written so far, as the emulator counts it."""
-        self.mon.setblocking(False)
-        try:
-            while self.mon.recv(65536):
-                pass
-        except OSError:
-            pass
-        self.mon.setblocking(True)
-        self.mon.sendall(b'info blockstats\n')
-        time.sleep(1)
-        out = self.mon.recv(65536).decode('utf-8', 'replace')
+        out = self.answer('info blockstats')
         m = re.search(r'system[^\n]*?(rd_bytes=\d+ wr_bytes=\d+)', out)
         return m.group(1) if m else out[-300:]
 
@@ -126,6 +119,19 @@ class Machine:
     def key(self, k):
         self.hmp('sendkey ' + k)
         time.sleep(0.25)
+
+    def answer(self, line):
+        """A monitor command whose answer is wanted."""
+        self.mon.setblocking(False)
+        try:
+            while self.mon.recv(65536):
+                pass
+        except OSError:
+            pass
+        self.mon.setblocking(True)
+        self.mon.sendall(line.encode() + b'\n')
+        time.sleep(1)
+        return self.mon.recv(65536).decode('utf-8', 'replace')
 
     def stop(self):
         self.hmp('quit')
@@ -174,6 +180,51 @@ def stick(m, i, check, name):
     check(out is not None and f' on {vol} ' not in out, name + ': gone after it is pulled out')
 
 
+def mouse(m, check):
+    for turn in ('plugged in', 'plugged in again'):
+        m.hmp('device_add usb-mouse,bus=usb.0,id=mouse')
+        time.sleep(10)
+        mice = m.answer('info mice')
+        # the tablet and the PS/2 mouse are there too, the moves have to go to this one
+        found = re.search(r'Mouse #(\d+): QEMU USB Mouse', mice)
+        if not check(found is not None, f'mouse {turn}: the machine has it'):
+            print(mice)
+            return
+        m.hmp('mouse_set ' + found.group(1))
+
+        def move():
+            for _ in range(60):
+                m.hmp('mouse_move 5 3')
+                time.sleep(0.05)
+            for buttons in (1, 0) * 5:
+                m.hmp(f'mouse_button {buttons}')
+                time.sleep(0.1)
+
+        threading.Timer(4, move).start()
+        # the desktop reads the same queue, so only a part of the events is seen here
+        out = m.run('mousemon & p=$!; sleep 16; kill $p', 60) or ''
+        check(bool(re.search(r'dx=[1-9]\d* dy=[1-9]', out)), f'mouse {turn}: its moves arrive')
+        if turn == 'plugged in':
+            m.hmp('device_del mouse')
+            time.sleep(8)
+
+
+def power_off(m, check):
+    mark = len(m.text())
+    m.ser.sendall(b'echo xmas2026 | sudo -S shutdown -h now\r')
+    try:
+        m.q.wait(120)
+        off = True
+    except subprocess.TimeoutExpired:
+        off = False
+        m.shot('6-not-off')
+    said = m.text(mark)
+    print('--- shutting down\n' + said[-3000:].decode('utf-8', 'replace'), flush=True)
+    check(off, 'the machine switches itself off')
+    check(said.count(b'stalled pipe') == 0 and said.count(b'PDUSBHIDDevice') < 5, 'no driver repeats itself meanwhile')
+    check(b'panic(' not in said and b'power off unavailable' not in said, 'no panic and no fallback on the way')
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('--disk', required=True)
@@ -185,6 +236,8 @@ def main():
     p.add_argument('--io', action='store_true')
     p.add_argument('--login', action='store_true')
     p.add_argument('--stall', action='store_true', help='make the disk silent for a while, it must recover')
+    p.add_argument('--mouse', action='store_true')
+    p.add_argument('--off', action='store_true')
     p.add_argument('--sticks', nargs='*', default=[], help='images of sticks to plug in, with a .sum file each')
     a = p.parse_args()
     os.makedirs(a.out, exist_ok=True)
@@ -244,6 +297,9 @@ def main():
         if a.sticks:
             m.shot('4-sticks')
 
+    if up and a.mouse:
+        mouse(m, check)
+
     stalled = None
     if up and a.stall:
         stalled = len(m.text())
@@ -272,7 +328,10 @@ def main():
     check(not BAD.search(log), 'no disk or USB errors and no panic in the log')
     if a.bus == 'sata':
         check(b'NCQ On' in log, 'NCQ is on')
-    m.stop()
+    if up and a.off:
+        power_off(m, check)
+    if m.q.poll() is None:
+        m.stop()
     if bad:
         print('--- end of the serial log\n' + m.text()[-6000:].decode('utf-8', 'replace'))
     print('RESULT', 'failed: ' + ', '.join(bad) if bad else 'passed')

@@ -26,6 +26,21 @@ enum {
 	kHIDRequestSetIdle = 0x0a,
 	kHIDRequestSetProtocol = 0x0b,
 	kHIDMaxReportDescriptor = 4096,
+	kHIDMaxReport = 4096,
+};
+
+// what a boot keyboard and a boot mouse send in boot protocol (HID 1.11 appendix E.6 and E.10)
+static const UInt8 kBootKeyboard[] = {
+	0x05, 0x01, 0x09, 0x06, 0xa1, 0x01, 0x05, 0x07, 0x19, 0xe0, 0x29, 0xe7, 0x15, 0x00, 0x25, 0x01,
+	0x75, 0x01, 0x95, 0x08, 0x81, 0x02, 0x95, 0x01, 0x75, 0x08, 0x81, 0x01, 0x95, 0x05, 0x75, 0x01,
+	0x05, 0x08, 0x19, 0x01, 0x29, 0x05, 0x91, 0x02, 0x95, 0x01, 0x75, 0x03, 0x91, 0x01, 0x95, 0x06,
+	0x75, 0x08, 0x15, 0x00, 0x25, 0x65, 0x05, 0x07, 0x19, 0x00, 0x29, 0x65, 0x81, 0x00, 0xc0,
+};
+static const UInt8 kBootMouse[] = {
+	0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x09, 0x01, 0xa1, 0x00, 0x05, 0x09, 0x19, 0x01, 0x29, 0x03,
+	0x15, 0x00, 0x25, 0x01, 0x95, 0x03, 0x75, 0x01, 0x81, 0x02, 0x95, 0x01, 0x75, 0x05, 0x81, 0x01,
+	0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x15, 0x81, 0x25, 0x7f, 0x75, 0x08, 0x95, 0x02, 0x81, 0x06,
+	0xc0, 0xc0,
 };
 
 // HID 1.11: a six-byte header followed by bNumDescriptors three-byte entries.
@@ -89,15 +104,81 @@ PDUSBHIDDevice::classRequest(bool in, UInt8 request, UInt16 value, void *data, U
 	return kr;
 }
 
+// the report descriptor of the interface, NULL when the device doesn't give one
+OSData *
+PDUSBHIDDevice::readDescriptor(void)
+{
+	const UInt16 ifnum = (UInt16)pdNumberProperty(fInterface, "bInterfaceNumber");
+	UInt16 length = kHIDMaxReportDescriptor;
+	OSData *data = NULL;
+	IOUSBDevRequest req;
+	uint8_t hid[255];
+	void *buf;
+
+	// its length is in the HID descriptor. A device that refuses this request may still give the report
+	// descriptor, whose end the short transfer shows
+	bzero(hid, sizeof(hid));
+	bzero(&req, sizeof(req));
+	req.bmRequestType = 0x81;
+	req.bRequest = 6;
+	req.wValue = 0x21 << 8;
+	req.wIndex = ifnum;
+	req.wLength = 9;
+	req.pData = hid;
+	if (fInterface->DeviceRequest(&req) == kIOReturnSuccess && req.wLenDone >= 9) {
+		if (hid[0] > req.wLenDone) {
+			req.wLength = hid[0];
+			req.wLenDone = 0;
+			if (fInterface->DeviceRequest(&req) != kIOReturnSuccess)
+				req.wLenDone = 0;
+		}
+		UInt16 said = pdUSBHIDReportDescriptorLength(hid, req.wLenDone);
+		if (said != 0 && said <= kHIDMaxReportDescriptor)
+			length = said;
+	}
+
+	buf = IOMalloc(length);
+	if (buf == NULL)
+		return NULL;
+	// mice that have just been reset can miss the first request
+	for (int i = 0; i < 3 && data == NULL; i++) {
+		if (i > 0)
+			IOSleep(50);
+		bzero(buf, length);
+		bzero(&req, sizeof(req));
+		req.bmRequestType = 0x81;
+		req.bRequest = 6;
+		req.wValue = kHIDDescriptorReport << 8;
+		req.wIndex = ifnum;
+		req.wLength = length;
+		req.pData = buf;
+		if (fInterface->DeviceRequest(&req) == kIOReturnSuccess && req.wLenDone != 0 && req.wLenDone <= length)
+			data = OSData::withBytes(buf, req.wLenDone);
+	}
+	IOFree(buf, length);
+	return data;
+}
+
+// for a boot keyboard or mouse whose own descriptor can't be read: boot protocol, whose reports are known
+OSData *
+PDUSBHIDDevice::bootDescriptor(void)
+{
+	UInt32 protocol = pdNumberProperty(fInterface, "bInterfaceProtocol");
+
+	if (pdNumberProperty(fInterface, "bInterfaceSubClass") != 1 || (protocol != 1 && protocol != 2))
+		return NULL;
+	IOLog("PDUSBHIDDevice: no report descriptor, using boot protocol\n");
+	classRequest(false, kHIDRequestSetProtocol, 0, NULL, 0, NULL);
+	return protocol == 1 ? OSData::withBytes(kBootKeyboard, sizeof(kBootKeyboard))
+	    : OSData::withBytes(kBootMouse, sizeof(kBootMouse));
+}
+
 bool
 PDUSBHIDDevice::handleStart(IOService *provider)
 {
     IOUSBFindEndpointRequest pipeReq;
-    IOUSBDevRequest req;
-    uint8_t hid[255];
-    UInt16 requested = kHIDMaxReportDescriptor;
-    void *buf = NULL;
     thread_t th;
+    IOReturn kr;
     IOUSBInterface *interface = OSDynamicCast(IOUSBInterface, provider);
 
     if (!super::handleStart(provider)) return false;
@@ -111,51 +192,16 @@ PDUSBHIDDevice::handleStart(IOService *provider)
 
     // a boot interface may have been left in boot protocol by firmware. The
     // report descriptor describes report protocol, including report IDs/NKRO.
+    // Report protocol is what a device starts in, so one that refuses the request is in it already
     if (pdNumberProperty(fInterface, "bInterfaceSubClass") == 1 &&
-        classRequest(false, kHIDRequestSetProtocol, 1, NULL, 0, NULL) != kIOReturnSuccess) {
-        IOLog("PDUSBHIDDevice: cannot select report protocol\n");
-        goto fail;
-    }
-    bzero(&req, sizeof(req));
-    bzero(hid, sizeof(hid));
-    req.bmRequestType = 0x81;
-    req.bRequest = 6;
-    req.wValue = 0x21 << 8;
-    req.wIndex = (UInt16)pdNumberProperty(fInterface, "bInterfaceNumber");
-    req.wLength = 9;
-    req.pData = hid;
-    if (fInterface->DeviceRequest(&req) == kIOReturnSuccess && req.wLenDone >= 6) {
-        if (hid[0] > req.wLenDone) {
-            req.wLength = hid[0];
-            req.wLenDone = 0;
-            if (fInterface->DeviceRequest(&req) != kIOReturnSuccess)
-                goto fail;
-        }
-        requested = pdUSBHIDReportDescriptorLength(hid, req.wLenDone);
-        if (!requested || requested > kHIDMaxReportDescriptor)
-            goto fail;
-    }
-    // QEMU devices may not implement GET_DESCRIPTOR(HID). The controller's
-    // actual short-transfer length still bounds this fallback report read.
-    buf = IOMalloc(requested);
-    if (!buf) goto fail;
-    bzero(buf, requested);
-    bzero(&req, sizeof(req));
-    req.bmRequestType = 0x81;
-    req.bRequest = 6;
-    req.wValue = kHIDDescriptorReport << 8;
-    req.wIndex = (UInt16)pdNumberProperty(fInterface, "bInterfaceNumber");
-    req.wLength = requested;
-    req.pData = buf;
-    if (fInterface->DeviceRequest(&req) != kIOReturnSuccess ||
-        !req.wLenDone || req.wLenDone > requested) {
+        (kr = classRequest(false, kHIDRequestSetProtocol, 1, NULL, 0, NULL)) != kIOReturnSuccess)
+        IOLog("PDUSBHIDDevice: SET_PROTOCOL failed 0x%x (continuing)\n", kr);
+    fDescriptor = readDescriptor();
+    if (!fDescriptor) fDescriptor = bootDescriptor();
+    if (!fDescriptor) {
         IOLog("PDUSBHIDDevice: no valid report descriptor\n");
         goto fail;
     }
-    fDescriptor = OSData::withBytes(buf, req.wLenDone);
-    IOFree(buf, requested);
-    buf = NULL;
-    if (!fDescriptor) goto fail;
 
     bzero(&pipeReq, sizeof(pipeReq));
     pipeReq.type = kUSBInterrupt;
@@ -195,7 +241,6 @@ PDUSBHIDDevice::handleStart(IOService *provider)
         (unsigned)fDescriptor->getLength(), fInPipe->GetEndpointNumber(), fMaxPacket);
     return true;
 fail:
-    if (buf) IOFree(buf, requested);
     fRunning = false;
     if (fLEDHandler) PDHIDUnregisterLEDHandler(&PDUSBHIDDevice::setLEDs, this);
     fLEDHandler = false;
@@ -253,30 +298,62 @@ PDUSBHIDDevice::pollThread(void *arg, wait_result_t wr)
 	thread_terminate(current_thread());
 }
 
+// known once IOHIDDevice has read the descriptor, 0 before
+UInt32
+PDUSBHIDDevice::maxInputReport(void)
+{
+	UInt32 size = pdNumberProperty(this, kIOHIDMaxInputReportSizeKey);
+
+	return size > kHIDMaxReport ? kHIDMaxReport : size;
+}
+
 void
 PDUSBHIDDevice::pollLoop(void)
 {
-	while (fRunning) {
+	const UInt32 room = kHIDMaxReport + fMaxPacket;
+	UInt8 *report = (UInt8 *)IOMalloc(room);
+	UInt32 have = 0, errors = 0;
+
+	while (fRunning && report != NULL) {
 		IOByteCount done = fMaxPacket;
+		// waits for the next report, or the abort handleStop() sends
 		IOReturn kr = fInPipe->Read(fReadBuffer, 0, 0, fMaxPacket, (IOUSBCompletion *)NULL, &done);
 
-		if (kr == kIOReturnSuccess && done > 0 && done <= fMaxPacket && fRunning) {
-			IOBufferMemoryDescriptor *report =
-			    IOBufferMemoryDescriptor::withBytes(fReadBuffer->getBytesNoCopy(), done, kIODirectionNone);
-
-			if (report != NULL) {
-				handleReport(report, kIOHIDReportTypeInput);
-				report->release();
-			}
-		} else if (kr == kIOReturnNotAttached || kr == kIOReturnNoDevice) {
+		if (!fRunning)
 			break;
-		} else if (kr == kIOUSBPipeStalled) {
-			fInPipe->ClearPipeStall(true);
-			IOSleep(10);
-		} else if (kr != kIOReturnSuccess) {
-			IOSleep(10);
+		if (kr == kIOReturnSuccess && done <= fMaxPacket) {
+			errors = 0;
+			bcopy(fReadBuffer->getBytesNoCopy(), report + have, done);
+			have += (UInt32)done;
+			// a report longer than a packet ends with a short one or at its full size
+			if (have == 0 || (done == fMaxPacket && have < maxInputReport()))
+				continue;
+			IOBufferMemoryDescriptor *md =
+			    IOBufferMemoryDescriptor::withBytes(report, have, kIODirectionNone);
+			if (md != NULL) {
+				handleReport(md, kIOHIDReportTypeInput);
+				md->release();
+			}
+			have = 0;
+			continue;
 		}
+		have = 0;
+		if (kr == kIOReturnNotAttached || kr == kIOReturnNoDevice)
+			break;
+		if (kr == kIOReturnAborted || kr == kIOUSBTransactionTimeout) {
+			IOSleep(2);
+			continue;
+		}
+		// the pipe takes no read after an error until it is cleared, whatever the error was
+		if (errors == 0)
+			IOLog("PDUSBHIDDevice: read of endpoint %u failed 0x%x, clearing it\n",
+			    fInPipe->GetEndpointNumber(), kr);
+		fInPipe->ClearPipeStall(true);
+		IOSleep(errors < 6 ? 10U << errors : 500);
+		errors++;
 	}
+	if (report != NULL)
+		IOFree(report, room);
 }
 
 // SET_REPORT (HID 1.11 section 7.2.2) of output report 0 carrying the lock LED bits

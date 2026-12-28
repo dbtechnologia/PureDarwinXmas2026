@@ -6,11 +6,26 @@
 #include "AppleUSBEHCI.h"
 #include "../USBDMAAlias.h"
 
+#include <IOKit/IOMessage.h>
+#include <IOKit/pwr_mgt/RootDomain.h>
+
 #define super IOUSBControllerV3
 OSDefineMetaClassAndStructors(AppleUSBEHCI, IOUSBControllerV3)
 
 #define kAssignedAddrKey "assigned-addresses"
 #define EHCI_MMIO32_FALLBACK_BASE 0xF1000000ULL
+
+/*
+ * Every qTD pointer the controller follows has its low 5 bits reserved, so a
+ * qTD must start on a 32-byte boundary. The structure itself is 52 bytes (13
+ * dwords: the 8 hardware ones plus the five extended 64-bit buffer pointers),
+ * so spacing the pool by sizeof() puts every qTD after the first at an address
+ * the controller silently rounds down into the middle of its predecessor - it
+ * then finds an inactive descriptor there and the queue stops without error.
+ */
+#define kEHCIqTDStride 64U
+// queue heads need the same alignment, a page holds one for each slot
+#define kEHCIInQHStride 128U
 
 static void
 EHCI_Log(const char *fmt, ...)
@@ -42,7 +57,10 @@ bool AppleUSBEHCI::init(OSDictionary *propTable)
 
     _device = NULL;
     _transferLock = NULL;
-    _asyncWaiters = 0;
+    _inLock = NULL;
+    _inOrder = 0;
+    _inThreadRunning = false;
+    bzero(_inSlots, sizeof(_inSlots));
     _bulkDMA = NULL;
     _barDesc = NULL;
     _deviceBase = NULL;
@@ -59,6 +77,7 @@ bool AppleUSBEHCI::init(OSDictionary *propTable)
     _capLength = 0;
     _rootHubPorts = 0;
     _uimInitialized = false;
+    _restartNotifier = NULL;
     _asyncQHMem = NULL;
     _asyncQH = NULL;
     _asyncQHPhys = 0;
@@ -69,11 +88,7 @@ bool AppleUSBEHCI::init(OSDictionary *propTable)
     _periodicList = NULL;
     _periodicListPhys = 0;
     _intrQHMem = NULL;
-    _intrQH = NULL;
-    _intrQHPhys = 0;
     _intrTDMem = NULL;
-    _intrTDPool = NULL;
-    _intrTDPoolPhys = 0;
     bzero(_portAddress, sizeof(_portAddress));
     bzero(_addrState, sizeof(_addrState));
     bzero(_addrDevice, sizeof(_addrDevice));
@@ -81,6 +96,7 @@ bool AppleUSBEHCI::init(OSDictionary *propTable)
     bzero(_addrParentPort, sizeof(_addrParentPort));
     bzero(_hubPortCount, sizeof(_hubPortCount));
     bzero(_hubPowerGoodMs, sizeof(_hubPowerGoodMs));
+    bzero(_hubMultiTT, sizeof(_hubMultiTT));
     bzero(_hubPortRetries, sizeof(_hubPortRetries));
     bzero(_addrMaxPacket, sizeof(_addrMaxPacket));
     bzero(_intrDataToggle, sizeof(_intrDataToggle));
@@ -95,6 +111,9 @@ bool AppleUSBEHCI::start(IOService *provider)
         return false;
 
     _transferLock = IOLockAlloc();
+    _inLock = IOLockAlloc();
+    if (!_transferLock || !_inLock)
+        return false;
     _bulkTrace = 0;
     PE_parse_boot_argn("pdehcitrace", &_bulkTrace, sizeof(_bulkTrace));
 
@@ -202,16 +221,35 @@ bool AppleUSBEHCI::start(IOService *provider)
     } else {
         EHCI_Log("failed to start enumeration thread");
     }
+    _inThreadRunning = true;
+    retain();
+    if (kernel_thread_start((thread_continue_t)&AppleUSBEHCI::inThreadEntry, this, &thread) == KERN_SUCCESS) {
+        thread_deallocate(thread);
+    } else {
+        EHCI_Error("failed to start the read thread");
+        _inThreadRunning = false;
+        release();
+    }
 
     registerService();
+    // a restart, a power off or the watchdog deadline halts the controller, no dma outlives this kernel
+    setProperty("pd-quiesce", true);
+    _restartNotifier = registerPrioritySleepWakeInterest(&AppleUSBEHCI::restartHandler, this, NULL);
     EHCI_Log("started");
     return true;
 }
 
 void AppleUSBEHCI::stop(IOService *provider)
 {
+    if (_restartNotifier) {
+        _restartNotifier->remove();
+        _restartNotifier = NULL;
+    }
     _enumRunning = false;
     UIMFinalize();
+    // the reads still out end with no device
+    for (int i = 0; _inThreadRunning && i < 200; i++)
+        IOSleep(10);
     super::stop(provider);
 }
 
@@ -220,6 +258,10 @@ void AppleUSBEHCI::free()
     if (_transferLock) {
         IOLockFree(_transferLock);
         _transferLock = NULL;
+    }
+    if (_inLock) {
+        IOLockFree(_inLock);
+        _inLock = NULL;
     }
     OSSafeReleaseNULL(_bulkDMA);
     releaseHardwareResources();
@@ -463,6 +505,37 @@ bool AppleUSBEHCI::haltController(void)
     return false;
 }
 
+// No sleeping here, the watchdog calls it with the scheduler stuck. The reads still out end with no device
+void AppleUSBEHCI::quiesce(void)
+{
+    _enumRunning = false;
+    _uimInitialized = false;
+    if (!_opRegs)
+        return;
+    opWrite32(kEHCIUSBCmd, opRead32(kEHCIUSBCmd) &
+              ~(kEHCIUSBCmdRunStop | kEHCIUSBCmdAsyncEnable | kEHCIUSBCmdPeriodicEnable));
+    for (int i = 0; i < 2000 && !(opRead32(kEHCIUSBSts) & kEHCIUSBStsHalted); i++)
+        IODelay(10);
+    // the firmware finds the ports as after a reset
+    opWrite32(kEHCIConfigFlag, 0);
+}
+
+IOReturn AppleUSBEHCI::restartHandler(void *target, void *, UInt32 messageType, IOService *, void *, vm_size_t)
+{
+    if (messageType == kIOMessageSystemWillRestart || messageType == kIOMessageSystemWillPowerOff)
+        ((AppleUSBEHCI *)target)->quiesce();
+    return kIOReturnSuccess;
+}
+
+IOReturn AppleUSBEHCI::message(UInt32 type, IOService *provider, void *argument)
+{
+    if (type == kIOMessageSystemWillRestart || type == kIOMessageSystemWillPowerOff) {
+        quiesce();
+        return kIOReturnSuccess;
+    }
+    return super::message(type, provider, argument);
+}
+
 bool AppleUSBEHCI::resetController(void)
 {
     if (!haltController())
@@ -541,31 +614,36 @@ bool AppleUSBEHCI::setupPeriodicSchedule(void)
     _periodicList = (volatile USBPhysicalAddress32 *)usbDMAAlias(_periodicListMem, _dmaCoherent,
                                                                  &_periodicListMap);
     _periodicListPhys = (USBPhysicalAddress32)_periodicListMem->getPhysicalAddress();
-    _intrQH = (EHCIQueueHeadSharedPtr)usbDMAAlias(_intrQHMem, _dmaCoherent, &_intrQHMap);
-    _intrQHPhys = (USBPhysicalAddress32)_intrQHMem->getPhysicalAddress();
-    _intrTDPool = (EHCIGeneralTransferDescriptorSharedPtr)usbDMAAlias(_intrTDMem, _dmaCoherent,
-                                                                     &_intrTDMap);
-    if (!_periodicList || !_intrQH || !_intrTDPool)
+    UInt8 *qhs = (UInt8 *)usbDMAAlias(_intrQHMem, _dmaCoherent, &_intrQHMap);
+    UInt8 *tds = (UInt8 *)usbDMAAlias(_intrTDMem, _dmaCoherent, &_intrTDMap);
+    if (!_periodicList || !qhs || !tds)
         return false;
-    _intrTDPoolPhys = (USBPhysicalAddress32)_intrTDMem->getPhysicalAddress();
+    USBPhysicalAddress32 qhPhys = (USBPhysicalAddress32)_intrQHMem->getPhysicalAddress();
+    USBPhysicalAddress32 tdPhys = (USBPhysicalAddress32)_intrTDMem->getPhysicalAddress();
     bzero((void *)_periodicList, kEHCIPageSize);
-    bzero(_intrQH, kEHCIPageSize);
-    bzero(_intrTDPool, kEHCIPageSize);
+    bzero(qhs, kEHCIPageSize);
+    bzero(tds, kEHCIPageSize);
 
+    // every frame runs down all the queue heads, the idle ones are halted
+    for (UInt32 i = 0; i < kEHCIInSlots; i++) {
+        EHCIInSlot *slot = &_inSlots[i];
+        slot->qh = (EHCIQueueHeadSharedPtr)(qhs + i * kEHCIInQHStride);
+        slot->td = (EHCIGeneralTransferDescriptorSharedPtr)(tds + i * kEHCIqTDStride);
+        slot->tdPhys = tdPhys + i * kEHCIqTDStride;
+        USBPhysicalAddress32 next = qhPhys + (i + 1) * kEHCIInQHStride;
+        slot->qh->horizLinkPtr = i + 1 < kEHCIInSlots
+            ? HostToUSBLong((next & kEHCILinkPointerMask) | kEHCILinkTypeQH) : HostToUSBLong(kEHCILinkTerminate);
+        slot->qh->endpointCaps = HostToUSBLong(kEHCIQHEndpointSpeedHigh | (8U << kEHCIQHMaxPacketShift));
+        slot->qh->endpointSplitCaps = HostToUSBLong(1U << kEHCIQHMultShift);
+        slot->qh->nextqTDPtr = HostToUSBLong(kEHCIqTDTerminate);
+        slot->qh->altqTDPtr = HostToUSBLong(kEHCIqTDTerminate);
+        slot->qh->qTDFlags = HostToUSBLong(kEHCIqTDStatusHalted);
+    }
     for (UInt32 i = 0; i < kEHCIFrameListEntries; i++)
-        _periodicList[i] = HostToUSBLong((_intrQHPhys & kEHCILinkPointerMask) | kEHCILinkTypeQH);
-
-    _intrQH->horizLinkPtr = HostToUSBLong(kEHCILinkTerminate);
-    _intrQH->endpointCaps = HostToUSBLong(kEHCIQHEndpointSpeedHigh | (8U << kEHCIQHMaxPacketShift));
-    _intrQH->endpointSplitCaps = HostToUSBLong(1U << kEHCIQHMultShift);
-    _intrQH->currentqTDPtr = 0;
-    _intrQH->nextqTDPtr = HostToUSBLong(kEHCIqTDTerminate);
-    _intrQH->altqTDPtr = HostToUSBLong(kEHCIqTDTerminate);
-    _intrQH->qTDFlags = HostToUSBLong(kEHCIqTDStatusHalted);
+        _periodicList[i] = HostToUSBLong((qhPhys & kEHCILinkPointerMask) | kEHCILinkTypeQH);
 
     opWrite32(kEHCIPeriodicListBase, _periodicListPhys);
-    EHCI_Log("periodic schedule fl=%08x intrQH=%08x intrTD=%08x",
-             _periodicListPhys, _intrQHPhys, _intrTDPoolPhys);
+    EHCI_Log("periodic schedule fl=%08x QH=%08x qTD=%08x", _periodicListPhys, qhPhys, tdPhys);
     return true;
 }
 
@@ -637,16 +715,6 @@ bool AppleUSBEHCI::runController(bool run)
     return false;
 }
 
-/*
- * Every qTD pointer the controller follows has its low 5 bits reserved, so a
- * qTD must start on a 32-byte boundary. The structure itself is 52 bytes (13
- * dwords: the 8 hardware ones plus the five extended 64-bit buffer pointers),
- * so spacing the pool by sizeof() puts every qTD after the first at an address
- * the controller silently rounds down into the middle of its predecessor - it
- * then finds an inactive descriptor there and the queue stops without error.
- */
-#define kEHCIqTDStride 64U
-
 EHCIGeneralTransferDescriptorSharedPtr AppleUSBEHCI::qTDAt(UInt32 index)
 {
     if (!_qTDPool || index >= (kEHCIPageSize / kEHCIqTDStride))
@@ -704,14 +772,6 @@ namespace {
 struct EHCITransferGuard {
     IOLock *lock;
     explicit EHCITransferGuard(IOLock *l) : lock(l) { if (lock) IOLockLock(lock); }
-    // a control or bulk caller is counted while it waits, so interrupt polling can step aside for it
-    EHCITransferGuard(IOLock *l, volatile SInt32 *waiters) : lock(l)
-    {
-        OSIncrementAtomic(waiters);
-        if (lock)
-            IOLockLock(lock);
-        OSDecrementAtomic(waiters);
-    }
     ~EHCITransferGuard() { if (lock) IOLockUnlock(lock); }
 };
 }
@@ -719,7 +779,7 @@ struct EHCITransferGuard {
 IOReturn AppleUSBEHCI::waitForQTD(EHCIGeneralTransferDescriptorSharedPtr qtd,
                                   UInt32 timeoutMs)
 {
-    for (UInt64 waited = 0; waited < (UInt64)timeoutMs * 1000; ehciPollStep(&waited)) {
+    for (UInt64 waited = 0; _uimInitialized && waited < (UInt64)timeoutMs * 1000; ehciPollStep(&waited)) {
         UInt32 token = USBToHostLong(qtd->flags);
         if (!(token & kEHCIqTDStatusActive)) {
             if (token & kEHCIqTDStatusHalted)
@@ -743,28 +803,49 @@ UInt32 AppleUSBEHCI::qhSpeedCaps(USBDeviceAddress address, bool control)
     }
 }
 
-// the mult field and, for a split device, its transaction translator. A periodic split starts in
-// microframe 0 and completes in microframes 2 to 4
-UInt32 AppleUSBEHCI::qhSplitCaps(USBDeviceAddress address, bool periodic)
+// true for a full- or low-speed device, which is reached through a hub's transaction translator
+bool AppleUSBEHCI::isSplit(USBDeviceAddress address)
+{
+    UInt8 speed = _addrSpeed[address & 0x7fU];
+    return speed == kUSBDeviceSpeedLow || speed == kUSBDeviceSpeedFull;
+}
+
+// the mult field and, for a split device, its transaction translator
+UInt32 AppleUSBEHCI::qhSplitCaps(USBDeviceAddress address)
 {
     UInt32 caps = 1U << kEHCIQHMultShift;
     UInt8 a = address & 0x7fU;
-    if (_addrSpeed[a] == kUSBDeviceSpeedLow || _addrSpeed[a] == kUSBDeviceSpeedFull) {
+    if (isSplit(a))
         caps |= ((UInt32)_addrTTHub[a] << kEHCIQHHubAddrShift) | ((UInt32)_addrTTPort[a] << kEHCIQHPortShift);
-        if (periodic)
-            caps |= 0x01U | (0x1cU << kEHCIQHCMaskShift);
-    } else if (periodic) {
-        caps |= 0x01U;      // a periodic queue head needs a start microframe at high speed too (ehci 3.6.2)
-    }
     return caps;
 }
 
-IOReturn AppleUSBEHCI::controlTransfer(USBDeviceAddress address,
-                                       IOUSBDevRequest *request)
+IOReturn AppleUSBEHCI::controlTransfer(USBDeviceAddress address, IOUSBDevRequest *request)
 {
-    EHCITransferGuard guard(_transferLock, &_asyncWaiters);
+    UInt8 a = address & 0x7fU;
+    IOReturn ret = submitControl(address, request);
+
+    // a split given up half way stays in the translator, which then answers the next one with it. The hub
+    // is told to drop it (USB 2.0 11.24.2.3)
+    if (ret == kIOReturnTimeout && isSplit(a) && _addrTTHub[a]) {
+        IOUSBDevRequest clear;
+        bzero(&clear, sizeof(clear));
+        clear.bmRequestType = 0x23;         // host to device, class, other
+        clear.bRequest = 8;                 // CLEAR_TT_BUFFER
+        clear.wValue = (UInt16)a << 4;      // endpoint 0, control
+        clear.wIndex = _hubMultiTT[_addrTTHub[a]] ? _addrTTPort[a] : 1;
+        (void)submitControl(_addrTTHub[a], &clear);
+    }
+    return ret;
+}
+
+IOReturn AppleUSBEHCI::submitControl(USBDeviceAddress address, IOUSBDevRequest *request)
+{
+    EHCITransferGuard guard(_transferLock);
     // checked under the lock: a request can wait here while the device is removed
     if ((address & 0x7fU) && _addrState[address & 0x7fU] == kEHCIAddrFree)
+        return kIOReturnNoDevice;
+    if (!_uimInitialized)       // halted for a restart or a power off
         return kIOReturnNoDevice;
     if (!_asyncQH || !_qTDPool || !request)
         return kIOReturnNotReady;
@@ -843,7 +924,7 @@ IOReturn AppleUSBEHCI::controlTransfer(USBDeviceAddress address,
      * controller retire whatever qTD is already in the overlay and then stall
      * before it ever advances to the next one.
      */
-    _asyncQH->endpointSplitCaps = HostToUSBLong(qhSplitCaps(address, false));
+    _asyncQH->endpointSplitCaps = HostToUSBLong(qhSplitCaps(address));
     _asyncQH->currentqTDPtr = 0;
     _asyncQH->nextqTDPtr = HostToUSBLong(setupTDPhys);
     _asyncQH->altqTDPtr = HostToUSBLong(kEHCIqTDTerminate);
@@ -907,105 +988,295 @@ IOReturn AppleUSBEHCI::controlTransfer(USBDeviceAddress address,
     return ret;
 }
 
-IOReturn AppleUSBEHCI::interruptTransfer(IOMemoryDescriptor *buffer,
-                                         USBDeviceAddress address,
-                                         Endpoint *endpoint)
+UInt8 *AppleUSBEHCI::inToggle(const EHCIInSlot *slot)
 {
-    // An interrupt read holds the lock while it waits out a NAK, and a few HID pollers back to back
-    // kept enumeration, hub polling and device setup waiting for seconds. Let a waiting control or
-    // bulk transfer go first, for at most 100 ms
-    for (int i = 0; _asyncWaiters > 0 && i < 100; i++)
-        IOSleep(1);
-    EHCITransferGuard guard(_transferLock);
-    // checked under the lock: a request can wait here while the device is removed
-    if ((address & 0x7fU) && _addrState[address & 0x7fU] == kEHCIAddrFree)
-        return kIOReturnNoDevice;
-    if (!_intrQH || !_intrTDPool || !buffer || !endpoint)
-        return kIOReturnBadArgument;
-    if (endpoint->direction != kUSBIn || endpoint->transferType != kUSBInterrupt)
-        return kIOReturnUnsupported;
+    return slot->bulk ? &_bulkDataToggle[slot->address][slot->endpoint][0]
+                      : &_intrDataToggle[slot->address][slot->endpoint];
+}
 
-    UInt32 length = (UInt32)buffer->getLength();
-    if (!length)
-        return kIOReturnBadArgument;
-    if (length > endpoint->maxPacketSize && endpoint->maxPacketSize)
-        length = endpoint->maxPacketSize;
-
-    IOBufferMemoryDescriptor *dataMem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
-        kernel_task, kIOMemoryPhysicallyContiguous | kIODirectionInOut,
-        length, 0x00000000ffffffffULL);
-    if (!dataMem || dataMem->prepare() != kIOReturnSuccess) {
-        if (dataMem)
-            dataMem->release();
-        return kIOReturnNoMemory;
+// Hands the read to the controller. Called with _inLock held, the queue head is halted or at its end
+bool AppleUSBEHCI::armIn(EHCIInSlot *slot)
+{
+    if (slot->mem && slot->mem->getCapacity() < slot->length) {
+        slot->mem->complete();
+        OSSafeReleaseNULL(slot->mem);
     }
-    bzero(dataMem->getBytesNoCopy(), length);
-    usbDMASync(dataMem, _dmaCoherent);
-
-    EHCIGeneralTransferDescriptorSharedPtr td = &_intrTDPool[0];
-    USBPhysicalAddress32 tdPhys = _intrTDPoolPhys;
-    UInt8 epNum = endpoint->number & 0x0fU;
-    UInt8 toggle = _intrDataToggle[address & 0x7fU][epNum];
-
-    fillQTD(td, 0, kEHCIqTDPIDIn, toggle, (USBPhysicalAddress32)dataMem->getPhysicalAddress(),
-            length, true);
-
-    // the toggle comes from the qTD: with DTC clear every read would expect DATA0, and the controller
-    // acknowledges and drops the DATA1 packets, so every second report of a real device was lost
-    _intrQH->endpointCaps = HostToUSBLong(((UInt32)address & 0x7fU) | kEHCIQHDTC |
-                                          ((UInt32)epNum << 8) |
-                                          qhSpeedCaps(address, false) |
-                                          ((UInt32)(endpoint->maxPacketSize ? endpoint->maxPacketSize : 8)
-                                           << kEHCIQHMaxPacketShift));
-    _intrQH->endpointSplitCaps = HostToUSBLong(qhSplitCaps(address, true));
-    _intrQH->currentqTDPtr = 0;
-    _intrQH->nextqTDPtr = HostToUSBLong(tdPhys);
-    _intrQH->altqTDPtr = HostToUSBLong(kEHCIqTDTerminate);
-    _intrQH->qTDFlags = 0;
-    for (int i = 0; i < 5; i++) {
-        _intrQH->bufferPtr[i] = 0;
-        _intrQH->extBufferPtr[i] = 0;
-    }
-    usbDMAWriteBarrier();
-
-    IOReturn ret = waitForQTD(td, 20);
-    // The controller may be in the middle of this queue head when the wait runs out. It then writes its own
-    // copy back over the halt, and the report still lands in the buffer. Halt until it sticks across a
-    // frame, only after that is the buffer ours again
-    for (int i = 0; i < 10; i++) {
-        _intrQH->nextqTDPtr = HostToUSBLong(kEHCIqTDTerminate);
-        _intrQH->qTDFlags = HostToUSBLong(kEHCIqTDStatusHalted);
-        usbDMAWriteBarrier();
-        if (ret != kIOReturnTimeout)
-            break;
-        IOSleep(2);
-        if (!(USBToHostLong(_intrQH->qTDFlags) & kEHCIqTDStatusActive))
-            break;
-    }
-    UInt32 token = USBToHostLong(td->flags);
-    if (ret == kIOReturnTimeout && !(token & kEHCIqTDStatusActive))
-        ret = kIOReturnSuccess;     // it finished while being stopped, the report counts
-
-    if (ret == kIOReturnTimeout) {
-        ret = kIOUSBTransactionTimeout;
-    } else if (token & kEHCIqTDStatusHalted) {
-        // babble, a buffer or a transaction error is a bad packet, a halt without one is a stall and
-        // lasts until the reader clears it
-        ret = (token & 0x38U) ? kIOReturnIOError : kIOUSBPipeStalled;
-    } else if (ret == kIOReturnSuccess) {
-        _intrDataToggle[address & 0x7fU][epNum] ^= 1;
-        UInt32 remaining = (token & kEHCIqTDBytesMask) >> kEHCIqTDBytesShift;
-        UInt32 moved = length - remaining;
-        if (moved) {
-            usbDMASync(dataMem, _dmaCoherent);
-            buffer->writeBytes(0, dataMem->getBytesNoCopy(), moved);
-        } else {
-            ret = kIOUSBTransactionTimeout;
+    if (!slot->mem) {
+        slot->mem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+            kernel_task, kIOMemoryPhysicallyContiguous | kIODirectionInOut,
+            round_page(slot->length), 0x00000000fffff000ULL);
+        if (!slot->mem)
+            return false;
+        if (slot->mem->prepare() != kIOReturnSuccess) {
+            OSSafeReleaseNULL(slot->mem);
+            return false;
         }
     }
+    usbDMASync(slot->mem, _dmaCoherent);
 
-    dataMem->complete();
-    dataMem->release();
+    // A split starts in one microframe and is collected in the second to fourth after it. The slots take
+    // turns, so that a translator is not handed all its reads at once
+    UInt32 index = (UInt32)(slot - _inSlots), masks;
+    if (isSplit(slot->address))
+        masks = (0x01U << (index & 3)) | ((0x1cU << (index & 3)) << kEHCIQHCMaskShift);
+    else
+        masks = slot->bulk ? 0xffU : 0x01U << (index & 7);
+
+    // a queue head at its end is still looked at, halted it is left alone while it is written
+    EHCIQueueHeadSharedPtr qh = slot->qh;
+    qh->qTDFlags = HostToUSBLong(kEHCIqTDStatusHalted);
+    usbDMAWriteBarrier();
+    fillQTD(slot->td, 0, kEHCIqTDPIDIn, *inToggle(slot), (USBPhysicalAddress32)slot->mem->getPhysicalAddress(),
+            slot->length, true);
+    // the toggle comes from the qTD: with DTC clear every read would expect DATA0, and the controller
+    // acknowledges and drops the DATA1 packets, so every second report of a real device was lost
+    qh->endpointCaps = HostToUSBLong((UInt32)slot->address | kEHCIQHDTC | ((UInt32)slot->endpoint << 8) |
+                                     qhSpeedCaps(slot->address, false) |
+                                     ((UInt32)slot->maxPacket << kEHCIQHMaxPacketShift));
+    qh->endpointSplitCaps = HostToUSBLong(qhSplitCaps(slot->address) | masks);
+    qh->currentqTDPtr = 0;
+    qh->altqTDPtr = HostToUSBLong(kEHCIqTDTerminate);
+    for (int i = 0; i < 5; i++) {
+        qh->bufferPtr[i] = 0;
+        qh->extBufferPtr[i] = 0;
+    }
+    qh->nextqTDPtr = HostToUSBLong(slot->tdPhys);
+    // last, from here on the controller owns the queue head
+    usbDMAWriteBarrier();
+    qh->qTDFlags = 0;
+    usbDMAWriteBarrier();
+    slot->state = kEHCIInSlotArmed;
+    return true;
+}
+
+// The next read of an endpoint, once the one before it is done. Called with _inLock held
+void AppleUSBEHCI::armNextIn(UInt8 address, UInt8 endpoint, bool bulk)
+{
+    EHCIInSlot *first = NULL;
+    for (UInt32 i = 0; i < kEHCIInSlots; i++) {
+        EHCIInSlot *slot = &_inSlots[i];
+        if (slot->state == kEHCIInSlotFree || slot->address != address || slot->endpoint != endpoint ||
+            slot->bulk != bulk)
+            continue;
+        if (slot->state == kEHCIInSlotArmed)
+            return;
+        if (!slot->aborted && (!first || (SInt32)(slot->order - first->order) < 0))
+            first = slot;
+    }
+    if (first && !armIn(first))
+        first->aborted = true;
+}
+
+// Takes a read back from the controller, which may be in the middle of it. It then writes its own copy
+// back over the halt, so halt until that sticks across a frame, only then is the buffer ours again
+void AppleUSBEHCI::stopIn(EHCIInSlot *slot)
+{
+    for (int i = 0; i < 10; i++) {
+        slot->qh->nextqTDPtr = HostToUSBLong(kEHCIqTDTerminate);
+        slot->qh->qTDFlags = HostToUSBLong(kEHCIqTDStatusHalted);
+        usbDMAWriteBarrier();
+        IOSleep(2);
+        if (!(USBToHostLong(slot->qh->qTDFlags) & kEHCIqTDStatusActive))
+            break;
+    }
+}
+
+// Ends a read that has its data, failed, was aborted or lost its device, and starts the next one of the
+// endpoint. False while it is still waiting. Called with _inLock held
+bool AppleUSBEHCI::finishIn(EHCIInSlot *slot, IOReturn *ret, UInt32 *moved)
+{
+    bool gone = !_uimInitialized || _addrState[slot->address] == kEHCIAddrFree;
+
+    *moved = 0;
+    if (slot->state == kEHCIInSlotArmed) {
+        UInt32 token = USBToHostLong(slot->td->flags);
+        UInt32 toggle = USBToHostLong(slot->qh->qTDFlags);
+        if (token & kEHCIqTDStatusActive) {
+            if (!gone && !slot->aborted)
+                return false;
+            stopIn(slot);
+            token = USBToHostLong(slot->td->flags);
+            toggle = token;
+        }
+        if (token & kEHCIqTDStatusActive) {
+            *ret = gone ? kIOReturnNoDevice : kIOReturnAborted;
+        } else if (token & kEHCIqTDStatusHalted) {
+            // babble, a buffer or a transaction error is a bad packet, a halt without one is a stall and
+            // lasts until the reader clears it
+            *ret = gone ? kIOReturnNoDevice : (token & 0x38U) ? kIOReturnIOError : kIOUSBPipeStalled;
+        } else {
+            // the queue head holds the toggle of the packet after the last
+            *inToggle(slot) = (toggle & kEHCIqTDDataToggle) ? 1 : 0;
+            *moved = slot->length - ((token & kEHCIqTDBytesMask) >> kEHCIqTDBytesShift);
+            if (*moved) {
+                usbDMASync(slot->mem, _dmaCoherent);
+                slot->buffer->writeBytes(0, slot->mem->getBytesNoCopy(), *moved);
+            }
+            *ret = kIOReturnSuccess;
+        }
+    } else if (gone || slot->aborted) {
+        *ret = gone ? kIOReturnNoDevice : kIOReturnAborted;
+    } else {
+        return false;
+    }
+
+    OSSafeReleaseNULL(slot->buffer);
+    slot->state = kEHCIInSlotFree;
+    armNextIn(slot->address, slot->endpoint, slot->bulk);
+    return true;
+}
+
+IOReturn AppleUSBEHCI::submitIn(IOMemoryDescriptor *buffer, USBDeviceAddress address, Endpoint *endpoint,
+                                UInt32 length, IOUSBCompletion *completion, EHCIInSlot **out)
+{
+    if (!buffer || !length || length > kEHCIInSlotMaxLength || length > buffer->getLength())
+        return kIOReturnBadArgument;
+
+    EHCITransferGuard guard(_inLock);
+    UInt8 a = address & 0x7fU;
+    if (!_uimInitialized || _addrState[a] == kEHCIAddrFree)
+        return kIOReturnNoDevice;
+
+    EHCIInSlot *slot = NULL;
+    for (UInt32 i = 0; i < kEHCIInSlots && !slot; i++) {
+        if (_inSlots[i].state == kEHCIInSlotFree)
+            slot = &_inSlots[i];
+    }
+    if (!slot) {
+        EHCI_Error("no queue head left for a read of device %u endpoint %u", a, endpoint->number);
+        return kIOReturnNoResources;
+    }
+    slot->address = a;
+    slot->endpoint = endpoint->number & 0x0fU;
+    slot->bulk = endpoint->transferType == kUSBBulk;
+    slot->maxPacket = endpoint->maxPacketSize ? endpoint->maxPacketSize & 0x7ffU : 8;
+    slot->length = length;
+    slot->order = _inOrder++;
+    slot->aborted = false;
+    slot->async = completion != NULL;
+    if (completion)
+        slot->completion = *completion;
+    slot->buffer = buffer;
+    buffer->retain();
+    slot->state = kEHCIInSlotWaiting;
+    armNextIn(slot->address, slot->endpoint, slot->bulk);
+    if (slot->state == kEHCIInSlotWaiting && slot->aborted) {
+        OSSafeReleaseNULL(slot->buffer);
+        slot->state = kEHCIInSlotFree;
+        return kIOReturnNoMemory;
+    }
+    if (out)
+        *out = slot;
+    if (completion)
+        IOLockWakeup(_inLock, &_inOrder, true);
+    return kIOReturnSuccess;
+}
+
+// how long to sleep between looks at a read: short while the device is talking, longer once it is quiet
+static inline UInt32 ehciIdleSleep(UInt32 looks)
+{
+    return looks < 500 ? 1 : 4;
+}
+
+// Waits for the next report, however long that takes, or for an abort
+IOReturn AppleUSBEHCI::readIn(IOMemoryDescriptor *buffer, USBDeviceAddress address, Endpoint *endpoint,
+                              UInt32 length, UInt32 *moved)
+{
+    EHCIInSlot *slot = NULL;
+    *moved = 0;
+    IOReturn ret = submitIn(buffer, address, endpoint, length, NULL, &slot);
+    if (ret != kIOReturnSuccess)
+        return ret;
+    for (UInt32 looks = 0; ; looks++) {
+        IOLockLock(_inLock);
+        bool done = finishIn(slot, &ret, moved);
+        IOLockUnlock(_inLock);
+        if (done)
+            return ret;
+        IOSleep(ehciIdleSleep(looks));
+    }
+}
+
+void AppleUSBEHCI::inThreadEntry(void *arg, wait_result_t)
+{
+    AppleUSBEHCI *self = (AppleUSBEHCI *)arg;
+    self->inThreadLoop();
+    self->release();
+    thread_terminate(current_thread());
+}
+
+// Completes the reads submitted with a completion. It runs here and not inside Read(), so a driver can
+// start its next read from it
+void AppleUSBEHCI::inThreadLoop(void)
+{
+    UInt32 looks = 0;
+    IOLockLock(_inLock);
+    for (;;) {
+        bool waiting = false, finished = false;
+        for (UInt32 i = 0; i < kEHCIInSlots; i++) {
+            EHCIInSlot *slot = &_inSlots[i];
+            if (slot->state == kEHCIInSlotFree || !slot->async)
+                continue;
+            IOUSBCompletion done = slot->completion;
+            UInt32 length = slot->length, moved = 0;
+            IOReturn ret = kIOReturnSuccess;
+            if (!finishIn(slot, &ret, &moved)) {
+                waiting = true;
+                continue;
+            }
+            finished = true;
+            IOLockUnlock(_inLock);
+            (*done.action)(done.target, done.parameter, ret, length - moved);
+            IOLockLock(_inLock);
+        }
+        if (finished) {
+            looks = 0;
+        } else if (waiting) {
+            IOLockUnlock(_inLock);
+            IOSleep(ehciIdleSleep(looks++));
+            IOLockLock(_inLock);
+        } else if (_uimInitialized) {
+            looks = 0;
+            uint64_t deadline;
+            clock_interval_to_deadline(500, kMillisecondScale, &deadline);
+            IOLockSleepDeadline(_inLock, &_inOrder, deadline, THREAD_UNINT);
+        } else {
+            break;
+        }
+    }
+    _inThreadRunning = false;
+    IOLockUnlock(_inLock);
+}
+
+IOReturn AppleUSBEHCI::Read(IOMemoryDescriptor *buffer, USBDeviceAddress address, Endpoint *endpoint,
+                            IOUSBCompletion *completion)
+{
+    return Read(buffer, address, endpoint, completion, 0, 0, buffer ? buffer->getLength() : 0);
+}
+
+IOReturn AppleUSBEHCI::Read(IOMemoryDescriptor *buffer, USBDeviceAddress address, Endpoint *endpoint,
+                            IOUSBCompletion *completion, UInt32 noDataTimeout, UInt32 completionTimeout,
+                            IOByteCount reqCount)
+{
+    bool async = completion && completion->action && completion->action != &IOUSBSyncCompletion;
+    if (!buffer || !endpoint)
+        return kIOReturnBadArgument;
+    if (!reqCount)
+        reqCount = buffer->getLength();
+
+    bool interrupt = endpoint->transferType == kUSBInterrupt;
+    // a bulk read without a limit is out until the device has something, it can't hold up the bus for that
+    bool idle = async && endpoint->transferType == kUSBBulk && !noDataTimeout && !completionTimeout;
+    if ((!interrupt && !idle) || reqCount > kEHCIInSlotMaxLength)
+        return super::Read(buffer, address, endpoint, completion, noDataTimeout, completionTimeout, reqCount);
+    if (async)
+        return submitIn(buffer, address, endpoint, (UInt32)reqCount, completion, NULL);
+
+    UInt32 moved = 0;
+    IOReturn ret = readIn(buffer, address, endpoint, (UInt32)reqCount, &moved);
+    // sync callers get the length through the marker's parameter
+    if (completion && completion->parameter)
+        *(IOByteCount *)completion->parameter = moved;
     return ret;
 }
 
@@ -1020,7 +1291,7 @@ IOReturn AppleUSBEHCI::waitForBulkChain(const UInt32 *tdIndex, const UInt32 *tdL
     if (movedOut)
         *movedOut = 0;
 
-    for (UInt64 waited = 0; waited < (UInt64)timeoutMs * 1000; ehciPollStep(&waited)) {
+    for (UInt64 waited = 0; _uimInitialized && waited < (UInt64)timeoutMs * 1000; ehciPollStep(&waited)) {
         UInt32 moved = 0;
         bool halted = false;
         bool done = false;
@@ -1197,9 +1468,11 @@ fail:
 IOReturn AppleUSBEHCI::bulkTransfer(IOMemoryDescriptor *buffer, USBDeviceAddress address,
                                     Endpoint *endpoint, bool isWrite)
 {
-    EHCITransferGuard guard(_transferLock, &_asyncWaiters);
+    EHCITransferGuard guard(_transferLock);
     // checked under the lock: a request can wait here while the device is removed
     if ((address & 0x7fU) && _addrState[address & 0x7fU] == kEHCIAddrFree)
+        return kIOReturnNoDevice;
+    if (!_uimInitialized)       // halted for a restart or a power off
         return kIOReturnNoDevice;
     if (!_asyncQH || !_qTDPool || !buffer || !endpoint)
         return kIOReturnBadArgument;
@@ -1276,7 +1549,7 @@ IOReturn AppleUSBEHCI::bulkTransfer(IOMemoryDescriptor *buffer, USBDeviceAddress
                                            ((UInt32)address & 0x7fU) |
                                            ((UInt32)epNum << 8) |
                                            (maxPacket << kEHCIQHMaxPacketShift));
-    _asyncQH->endpointSplitCaps = HostToUSBLong(qhSplitCaps(address, false));
+    _asyncQH->endpointSplitCaps = HostToUSBLong(qhSplitCaps(address));
     _asyncQH->currentqTDPtr = 0;
     _asyncQH->nextqTDPtr = HostToUSBLong(qTDPhys(0));
     _asyncQH->altqTDPtr = HostToUSBLong(kEHCIqTDTerminate);
@@ -1718,7 +1991,7 @@ void AppleUSBEHCI::removeDevice(UInt8 address)
     _addrDevice[a] = NULL;
     // under the transfer lock, so once this returns no transfer to the address is in flight or starts
     {
-        EHCITransferGuard guard(_transferLock, &_asyncWaiters);
+        EHCITransferGuard guard(_transferLock);
         _addrState[a] = kEHCIAddrFree;
     }
     _addrParent[a] = 0;
@@ -1791,6 +2064,7 @@ IOUSBDevice *AppleUSBEHCI::addressAndPublishDevice(const char *where, UInt32 por
         return NULL;
     }
     _addrDevice[newAddr] = dev;
+    _hubMultiTT[newAddr] = devdesc.bDeviceClass == kUSBHubClassCode && devdesc.bDeviceProtocol == 2;
     _addrState[newAddr] = kEHCIAddrLive;
     dev->registerService();
 
@@ -1848,10 +2122,13 @@ void AppleUSBEHCI::releasePeriodicSchedule(void)
     }
     _periodicList = NULL;
     _periodicListPhys = 0;
-    _intrQH = NULL;
-    _intrQHPhys = 0;
-    _intrTDPool = NULL;
-    _intrTDPoolPhys = 0;
+    for (UInt32 i = 0; i < kEHCIInSlots; i++) {
+        if (_inSlots[i].mem)
+            _inSlots[i].mem->complete();
+        OSSafeReleaseNULL(_inSlots[i].mem);
+        _inSlots[i].qh = NULL;
+        _inSlots[i].td = NULL;
+    }
 }
 
 void AppleUSBEHCI::releaseHardwareResources(void)
@@ -1907,9 +2184,21 @@ IOReturn AppleUSBEHCI::UIMClosePipe(USBDeviceAddress, Endpoint *)
     return kIOReturnSuccess;
 }
 
-IOReturn AppleUSBEHCI::UIMAbortPipe(USBDeviceAddress, Endpoint *)
+// the reads end from the thread that waits for them. Other transfers are over within their time limit
+IOReturn AppleUSBEHCI::UIMAbortPipe(USBDeviceAddress address, Endpoint *endpoint)
 {
-    return kIOReturnUnsupported;
+    if (!endpoint)
+        return kIOReturnBadArgument;
+    if (endpoint->direction != kUSBIn)
+        return kIOReturnSuccess;
+    EHCITransferGuard guard(_inLock);
+    for (UInt32 i = 0; i < kEHCIInSlots; i++) {
+        EHCIInSlot *slot = &_inSlots[i];
+        if (slot->state != kEHCIInSlotFree && slot->address == (address & 0x7fU) &&
+            slot->endpoint == (endpoint->number & 0x0fU) && slot->bulk == (endpoint->transferType == kUSBBulk))
+            slot->aborted = true;
+    }
+    return kIOReturnSuccess;
 }
 
 /*
@@ -1959,7 +2248,8 @@ IOReturn AppleUSBEHCI::UIMReadWrite(IOMemoryDescriptor *buffer, USBDeviceAddress
         return bulkTransfer(buffer, address, endpoint, isWrite);
     if (isWrite)
         return kIOReturnUnsupported;
-    return interruptTransfer(buffer, address, endpoint);
+    UInt32 moved = 0;
+    return readIn(buffer, address, endpoint, buffer ? (UInt32)buffer->getLength() : 0, &moved);
 }
 
 IOReturn AppleUSBEHCI::UIMInitialize(IOService *)
