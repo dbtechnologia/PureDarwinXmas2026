@@ -41,6 +41,7 @@
 #include "XHCI.h"
 
 extern void XHCI_Log(const char *fmt, ...);
+extern void XHCI_Error(const char *fmt, ...);
 
 class RavynXHCIMassStorageDisk;
 class RavynXHCIUSBBus;

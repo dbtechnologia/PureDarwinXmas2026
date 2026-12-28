@@ -121,6 +121,17 @@ void XHCI_Log(const char *fmt, ...)
     else kprintf("[RavynXHCIPort] %s\n", buf);
 }
 
+// for what goes wrong on a real machine, where kprintf has no port to come out of
+void XHCI_Error(const char *fmt, ...)
+{
+    char buf[512];
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(buf, sizeof(buf) - 1, fmt, args);
+    va_end(args);
+    IOLog("[RavynXHCIPort] %s\n", buf);
+}
+
 static IOMemoryMap *
 mapUsableBAR(IOPCIDevice *provider, UInt8 reg)
 {
@@ -2363,7 +2374,7 @@ bool RavynXHCIPort::bulkTransferSegs(UInt32 slotId, UInt8 epNum, bool in, const 
     bool done = waitTransferEvent(slotId, dci, &cc, timeoutMs, &residual, &evTRB);
     if (!done) {
         dmaFlush(deviceEp(dc, dci), sizeof(XHCIEndpointContext));
-        XHCI_Log("bulk transfer timed out slot=%u ep=%u dci=%u in=%d len=%u "
+        XHCI_Error("bulk transfer timed out slot=%u ep=%u dci=%u in=%d len=%u "
                 "epState=%u ctrlrDeq=%016llx ringBase=%016llx enq=%u USBSTS=%08x",
                 slotId, epNum, dci, in, len,
                 (unsigned)(deviceEp(dc, dci)->dword0 & 0x7),
@@ -2373,7 +2384,7 @@ bool RavynXHCIPort::bulkTransferSegs(UInt32 slotId, UInt8 epNum, bool in, const 
         UInt32 sts = opRead32(XHCI_USBSTS);
         if (sts & XHCI_USBSTS_HCH) {
             // a halted controller does no dma, so the caller may free the buffer
-            XHCI_Log("controller halted%s%s, USBSTS=%08x", (sts & XHCI_USBSTS_HCE) ? ", host controller error" : "",
+            XHCI_Error("controller halted%s%s, USBSTS=%08x", (sts & XHCI_USBSTS_HCE) ? ", host controller error" : "",
                      (sts & XHCI_USBSTS_HSE) ? ", host system error" : "", sts);
             return false;
         }
@@ -2381,7 +2392,7 @@ bool RavynXHCIPort::bulkTransferSegs(UInt32 slotId, UInt8 epNum, bool in, const 
         if (!stopRing(slotId, dci, ringBase + (UInt64)enqueue * sizeof(XHCITRB), cycle) &&
             !abortFailedTD(slotId, epNum, in)) {
             if (outLeaked) *outLeaked = true;
-            XHCI_Log("slot %u dci %u did not stop, keeping its %u-byte buffer", slotId, dci, len);
+            XHCI_Error("slot %u dci %u did not stop, keeping its %u-byte buffer", slotId, dci, len);
             return false;
         }
         // the td can still complete while the endpoint is being stopped
@@ -3153,7 +3164,7 @@ IOReturn RavynXHCIPort::botTransferLocked(UInt32 slotId,
     botBufferDone(&fBOTCBWMem, cbwMem);
     BOT_PHASE(0);
     if (!ok) {
-        XHCI_Log("BOT tag=%u cbw failed cc=%u", tag, cc);
+        XHCI_Error("BOT tag=%u cbw failed cc=%u", tag, cc);
         botResetRecovery(idx);
         return kIOReturnIOError;
     }
@@ -3193,7 +3204,7 @@ IOReturn RavynXHCIPort::botTransferLocked(UInt32 slotId,
             ok = bulkTransfer(slotId, dataIn ? m.bulkInEp : m.bulkOutEp, dataIn, xferMem, dataLen, dataTimeoutMs, &moved, &cc);
         }
         if (!ok && cc != TRB_CC_STALL) {
-            XHCI_Log("BOT tag=%u data %s failed cc=%u", tag, dataIn ? "in" : "out", cc);
+            XHCI_Error("BOT tag=%u data %s failed cc=%u", tag, dataIn ? "in" : "out", cc);
             botBufferDone(&fBOTDataMem, xferMem);
             botResetRecovery(idx);
             return kIOReturnIOError;
@@ -3225,7 +3236,7 @@ IOReturn RavynXHCIPort::botTransferLocked(UInt32 slotId,
             cswLen = sizeof(*csw);
         }
         if (!got || cswLen != sizeof(*csw) || csw->dCSWSignature != BOT_CSW_SIGNATURE || csw->dCSWTag != tag) {
-            XHCI_Log("BOT tag=%u bad csw got=%d len=%u sig=%08x tag=%08x cc=%u",
+            XHCI_Error("BOT tag=%u bad csw got=%d len=%u sig=%08x tag=%08x cc=%u",
                     tag, got, cswLen, csw->dCSWSignature, csw->dCSWTag, cc);
         } else if (csw->bCSWStatus == 0) {
             needReset = false;
@@ -3238,7 +3249,7 @@ IOReturn RavynXHCIPort::botTransferLocked(UInt32 slotId,
             needReset = false;
             XHCI_Log("BOT tag=%u command failed residue=%u", tag, csw->dCSWDataResidue);
         } else {
-            XHCI_Log("BOT tag=%u phase error status=%u", tag, csw->bCSWStatus);
+            XHCI_Error("BOT tag=%u phase error status=%u", tag, csw->bCSWStatus);
         }
         botBufferDone(&fBOTCSWMem, cswMem);
     }
@@ -3310,14 +3321,14 @@ void RavynXHCIPort::botResetRecovery(UInt32 mscIndex)
     clearIn = controlTransfer(slotId, clear, NULL, 0, false);
     clear.wIndex = m.bulkOutEp;
     clearOut = controlTransfer(slotId, clear, NULL, 0, false);
-    XHCI_Log("usbdisk%u reset recovery: reset %d, endpoints reconfigured cc=%u, clear in %d out %d",
+    XHCI_Error("usbdisk%u reset recovery: reset %d, endpoints reconfigured cc=%u, clear in %d out %d",
             mscIndex, resetOk, cc, clearIn, clearOut);
 
     // a stick that no longer answers its control endpoint only comes back through a port reset. one that
     // does answer but fails the next command too is as stuck, the bulk-only reset did not reach what hangs
     if (m.failures < 0xff) m.failures++;
     if ((!resetOk || !clearIn || !clearOut || m.failures >= 2) && !botPortReset(mscIndex))
-        XHCI_Log("usbdisk%u port reset failed, I/O to it now fails until it is replugged", mscIndex);
+        XHCI_Error("usbdisk%u port reset failed, I/O to it now fails until it is replugged", mscIndex);
 }
 
 // reset the root port and bring the device back in the same slot, so the disk above it stays attached
@@ -3329,7 +3340,7 @@ bool RavynXHCIPort::botPortReset(UInt32 mscIndex)
     SlotResources &sr = fSlots[slotId];
     if (!sr.inputCtxMem || !sr.deviceCtxMem || !sr.ep0RingMem) return false;
     if (fSlotRoute[slotId] != 0) {
-        XHCI_Log("usbdisk%u: behind a hub, no root port to reset", mscIndex);
+        XHCI_Error("usbdisk%u: behind a hub, no root port to reset", mscIndex);
         return false;
     }
 
@@ -3363,12 +3374,12 @@ bool RavynXHCIPort::botPortReset(UInt32 mscIndex)
             if ((portsc & XHCI_PORTSC_PED) && !(portsc & XHCI_PORTSC_PR)) { enabled = true; break; }
         }
         portWrite32(port, XHCI_PORTSC, (portsc & ~XHCI_PORTSC_PR) & ~XHCI_PORTSC_PED);
-        XHCI_Log("usbdisk%u: warm reset of port %u, enabled=%d portsc=%08x", mscIndex, port, enabled, portsc);
+        XHCI_Error("usbdisk%u: warm reset of port %u, enabled=%d portsc=%08x", mscIndex, port, enabled, portsc);
     }
     // a link that is gone for good is picked up by the next hotplug pass
     fPortRecovering[port] = false;
     if (!enabled || !(portsc & XHCI_PORTSC_CCS)) {
-        XHCI_Log("usbdisk%u port reset: port %u not enabled, portsc=%08x", mscIndex, port, portsc);
+        XHCI_Error("usbdisk%u port reset: port %u not enabled, portsc=%08x", mscIndex, port, portsc);
         return false;
     }
     disableLinkPM(port);
@@ -3390,7 +3401,7 @@ bool RavynXHCIPort::botPortReset(UInt32 mscIndex)
     dmaFlush(sr.ep0Ring, kRingTRBs * sizeof(XHCITRB));
 
     if (!resetOk || !sendAddressDeviceCommand(slotId, port, 0, speed, maxPkt0, false, 0, 0)) {
-        XHCI_Log("usbdisk%u port reset: reset device %d cc=%u, address failed", mscIndex, resetOk, cc);
+        XHCI_Error("usbdisk%u port reset: reset device %d cc=%u, address failed", mscIndex, resetOk, cc);
         return false;
     }
     IOSleep(2);
@@ -3404,7 +3415,7 @@ bool RavynXHCIPort::botPortReset(UInt32 mscIndex)
     bool epOk = cfgOk && configureBulkEndpoints(slotId, m.bulkInEp, m.bulkMaxPacket, m.bulkOutEp,
                                                 m.bulkOutMaxPacket ? m.bulkOutMaxPacket : m.bulkMaxPacket,
                                                 m.bulkInBurst, m.bulkOutBurst);
-    XHCI_Log("usbdisk%u port reset: port %u speed %u, set configuration %d, endpoints %d",
+    XHCI_Error("usbdisk%u port reset: port %u speed %u, set configuration %d, endpoints %d",
              mscIndex, port, speed, cfgOk, epOk);
     return epOk;
 }

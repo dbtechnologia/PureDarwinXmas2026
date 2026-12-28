@@ -576,8 +576,11 @@ static inline void ehciPollStep(UInt64 *waitedUs)
         IODelay(10);
         *waitedUs += 10;
     } else {
+        // a sleep of 1 ms often lasts several, counting it as one made a limit of 20 seconds last over 30
+        uint64_t before = mach_absolute_time(), ns = 0;
         IOSleep(1);
-        *waitedUs += 1000;
+        absolutetime_to_nanoseconds(mach_absolute_time() - before, &ns);
+        *waitedUs += ns / 1000 + 1;
     }
 }
 
