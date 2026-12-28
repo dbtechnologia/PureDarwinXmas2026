@@ -18,7 +18,7 @@ set(FBSDKPI_LINUXKPI_SOURCES
 
 set(FBSDKPI_LINUXKPI_PD_SOURCES
     pd_linux_current.c pd_linux_page.c pd_lkpi_kern.c pd_lkpi_uma.c
-    pd_lkpi_libkern.c pd_lkpi_misc.c pd_lkpi_acpi.c
+    pd_lkpi_libkern.c pd_lkpi_misc.c pd_lkpi_acpi.c pd_lkpi_page_pool.c
     pd_linux_of.c pd_linux_platform.c pd_linux_clk.c)
 
 # linux wifi drivers add net80211 and the wlan glue
