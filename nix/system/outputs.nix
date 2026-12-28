@@ -28,6 +28,10 @@ rec {
     kexts-aquantia = kextBuilds.PDFBSDaq;
     # single drivers, to build without an image
     kexts-ahci = kextBuilds.RavynAHCIPort;
+    kexts-usb = pkgs.symlinkJoin {
+      name = "puredarwin-kexts-usb";
+      paths = [ kextBuilds.IOUSBFamily kextBuilds.AppleUSBEHCI kextBuilds.RavynXHCIPort ];
+    };
     kexts-atheros = kextBuilds.PDFBSDath;
     apple-sdk = appleSdk;
     apple-sdk-xcode = appleSdkXcode;
