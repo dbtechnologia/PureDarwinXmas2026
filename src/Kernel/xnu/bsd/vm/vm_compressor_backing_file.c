@@ -126,7 +126,10 @@ vm_swapfile_preallocate(vnode_t vp, uint64_t *size, boolean_t *pin)
 	error = vnode_setsize(vp, *size, IO_NOZEROFILL, ctx);
 
 	if (error) {
-		printf("vnode_setsize for swap files failed: %d\n", error);
+		/* a full disk is no news, the caller tries a smaller file and then says so once */
+		if (error != ENOSPC) {
+			printf("vnode_setsize for swap files failed: %d\n", error);
+		}
 		goto done;
 	}
 

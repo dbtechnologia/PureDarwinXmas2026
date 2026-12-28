@@ -5062,6 +5062,12 @@ struct no_paging_space {
 
 	int             apcs_proc_count;
 	uint64_t        apcs_total_size;
+
+	/* the biggest that is not launchd, and the biggest that runs for a user */
+	uint64_t        any_max_size;
+	uint64_t        any_uniqueid;
+	int             any_pid;
+	bool            any_is_user;
 };
 
 static int
@@ -5073,6 +5079,26 @@ proc_pcontrol_filter(proc_t p, void *arg)
 	nps = (struct no_paging_space *)arg;
 
 	compressed = get_task_compressed(proc_task(p));
+
+	/*
+	 * Killed already, and maybe itself waiting for memory in the kernel before it can go. What the next one gives
+	 * back lets it finish.
+	 */
+	if (proc_exiting(p) || PROC_ACTION_STATE(p) == P_PCKILL) {
+		return 0;
+	}
+
+	if (proc_getpid(p) > 1 && compressed > 0) {
+		bool is_user = p->p_uid != 0;
+
+		if (is_user > nps->any_is_user ||
+		    (is_user == nps->any_is_user && compressed > nps->any_max_size)) {
+			nps->any_pid = proc_getpid(p);
+			nps->any_uniqueid = proc_uniqueid(p);
+			nps->any_max_size = compressed;
+			nps->any_is_user = is_user;
+		}
+	}
 
 	if (PROC_CONTROL_STATE(p)) {
 		if (PROC_ACTION_STATE(p) == 0) {
@@ -5206,6 +5232,25 @@ no_paging_space_action(memorystatus_kill_cause_t cause)
 
 			proc_rele(p);
 		}
+	}
+
+	/*
+	 * On macOS the applications have a pcontrol state and are suspended while the user picks what to quit.
+	 * Nothing sets one here, and without an action every process ends up waiting for memory for good. So the
+	 * biggest goes, one of a user before one of the system.
+	 */
+	if (nps.any_max_size > 0 && (p = proc_find(nps.any_pid)) != PROC_NULL) {
+		if (nps.any_uniqueid == proc_uniqueid(p)) {
+			printf("memorystatus: out of memory and swap, killing %s [%d], %llu MB\n",
+			    proc_best_name(p), proc_getpid(p), nps.any_max_size / MB_SIZE);
+			proc_lock(p);
+			p->p_pcaction |= P_PCKILL << 16;
+			proc_unlock(p);
+			kill_reason = os_reason_create(OS_REASON_JETSAM, cause);
+			psignal_with_reason(p, SIGKILL, kill_reason);
+		}
+		proc_rele(p);
+		return false;
 	}
 
 	memorystatus_log("memorystatus: unable to find any eligible processes to take action on\n");

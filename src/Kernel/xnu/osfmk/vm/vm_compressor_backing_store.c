@@ -862,8 +862,11 @@ vm_swapfile_create_thread_continue(__unused void *arg, __unused wait_result_t wr
 		lck_mtx_unlock(&vm_swap_data_lock);
 
 		if (vm_swap_create_file() == FALSE) {
+			/* tried again every vm_swapfile_creation_delay_ns, say it the first time only */
+			if (vm_swapfile_last_failed_to_create_ts <= vm_swapfile_last_successful_create_ts) {
+				HIBLOG("low swap: failed to create swapfile\n");
+			}
 			vm_swapfile_last_failed_to_create_ts = now;
-			HIBLOG("low swap: failed to create swapfile\n");
 		} else {
 			vm_swapfile_last_successful_create_ts = now;
 		}
@@ -2468,10 +2471,10 @@ vm_swap_low_on_space(void)
 		/*
 		 * We're running low on swapfile segments
 		 */
-		if (vm_swapfile_last_failed_to_create_ts >= vm_swapfile_last_successful_create_ts) {
+		if (vm_swapfile_last_failed_to_create_ts > vm_swapfile_last_successful_create_ts) {
 			/*
 			 * We've recently failed to create a new swapfile, likely due to disk
-			 * space exhaustion
+			 * space exhaustion. Equal is neither yet: the first one is still being made
 			 */
 			return true;
 		}
