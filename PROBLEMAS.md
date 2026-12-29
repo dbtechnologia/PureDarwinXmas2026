@@ -60,9 +60,9 @@ Toque no número para abrir a entrada.
 - [<kbd>DESK-1</kbd>](#desk-1-as-janelas-de-senha-recusam-a-senha-certa-e-não-fecham) As janelas de senha recusam a senha certa e não fecham.<br>Resolvido no emulador.
 - [<kbd>DESK-2</kbd>](#desk-2-cancelar-uma-cópia-deixa-arquivos-pela-metade) Cancelar uma cópia deixa arquivos pela metade.<br>Resolvido no emulador ao cancelar a senha, o resto só compilado.
 - [<kbd>DESK-3</kbd>](#desk-3-uma-pasta-aberta-por-outro-programa-não-aparece-no-finder) Uma pasta aberta por outro programa não aparece no Finder.<br>Resolvido no emulador.
-- [<kbd>DESK-4</kbd>](#desk-4-o-botão-direito-não-abre-menu-em-boa-parte-do-sistema) O botão direito não abre menu em boa parte do sistema.<br>Resolvido no emulador na área de trabalho e no relógio, o resto só compilado.
+- [<kbd>DESK-4</kbd>](#desk-4-o-botão-direito-não-abre-menu-em-boa-parte-do-sistema) O botão direito não abre menu em boa parte do sistema.<br>Resolvido no emulador no Terminal e no relógio. Área de trabalho vazia corrigida, só compilado.
 - [<kbd>DESK-5</kbd>](#desk-5-finder-e-dock-com-poucas-opções) Finder e Dock com poucas opções.<br>Dock e lista resolvidos no emulador, o resto só compilado.
-- [<kbd>DESK-6</kbd>](#desk-6-a-senha-é-pedida-para-um-arquivo-que-será-recusado) A senha é pedida para um arquivo que será recusado.<br>Só compilado.
+- [<kbd>DESK-6</kbd>](#desk-6-a-senha-é-pedida-para-um-arquivo-que-será-recusado) A senha é pedida para um arquivo que será recusado.<br>Resolvido no emulador.
 
 **Testes**
 
@@ -306,7 +306,15 @@ Partes: Finder, Dock, barra de menus, Ajustes e a janela de senha, em `src/Users
   não abria menu, e muitos aplicativos não tinham menu nenhum.
 - **Solução:** correção em `NSView`, `NSWindow` e `NSTextView`, só no código, sem mudar cabeçalhos nem exportações. Menus
   no Dock, na barra de menus, no Terminal, nos Ajustes e nos utilitários. Commit `5d64ac787`.
-- **Provas:** menus da área de trabalho e do relógio, execução 52393990784.
+- **Área de trabalho vazia, sintoma:** o clique direito não abria nada, execução 52432320366. O teste anterior clicava
+  sobre a janela do Terminal e por isso passava.
+- **Área de trabalho vazia, causa (provável):** a janela do Finder, com os ícones, e a do Dock, com a imagem de fundo,
+  ficavam na mesma camada do compositor. A que aparecia por último cobria a outra e recebia os cliques. O código não
+  garantia a ordem; falta ver o menu abrir na próxima imagem.
+- **Área de trabalho vazia, solução:** os ícones ficam uma camada acima da imagem de fundo, em `rpc_wayland.c`. Commit
+  `5b6045ee6`.
+- **Provas:** menus do Terminal e do relógio, execução 52393990784. O caso `desktop` agora clica na área vazia, também
+  depois de reiniciar o Dock.
 
 ### DESK-5: Finder e Dock com poucas opções
 
@@ -320,7 +328,7 @@ Partes: Finder, Dock, barra de menus, Ajustes e a janela de senha, em `src/Users
 - **Causa (provada):** o `appinstall-service`, que roda como root, só aceita pastas `.app`, de propósito. O Finder não
   verificava isso antes.
 - **Solução:** o Finder recusa antes de pedir a senha e diz o motivo. Commit `3ff72cd6e`.
-- **Provas:** falta uma imagem com o commit. O caso `desktop` já confere.
+- **Provas:** `xmas-boot.yml`, caso `desktop`, execução 52432320366.
 
 [<kbd>Voltar ao índice</kbd>](#índice)
 
