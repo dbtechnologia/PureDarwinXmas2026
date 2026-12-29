@@ -1156,8 +1156,10 @@ static int layerForWindowLevel(int level, uint32_t *layerOut) {
     // takes the keyboard away, which starts the next round, so it stays a toplevel and the compositor lifts it
     if (level >= kWSShieldingLevel && ws.positionVersion >= 3)
         return 0;
+    // the icons lie over the picture whichever of the two shows last. In one layer the Dock's picture covered Finder's
+    // desktop when it came up after it, and took its clicks
     if (level <= kWSDesktopIconLevel) {
-        *layerOut = ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND;
+        *layerOut = level < kWSDesktopIconLevel ? ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND : ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM;
         return 1;
     }
     /* The dock sits on the TOP layer; the menu bar and anything above it are
@@ -1189,8 +1191,8 @@ static uint32_t layerExtent(double v) {
 }
 
 static void windowApplyLayerGeometry(struct wsWindow *window, uint32_t layer) {
-    /* Background surfaces cover the output; nothing to derive. */
-    if (layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND) {
+    /* The desktop's surfaces cover the output; nothing to derive. */
+    if (layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND || layer == ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM) {
         zwlr_layer_surface_v1_set_anchor(window->layerSurface,
             ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
             ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);

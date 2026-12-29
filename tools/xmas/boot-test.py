@@ -330,6 +330,12 @@ def desktop(m, check):
     m.run('defaults delete org.puredarwin.Dock Position; defaults delete org.puredarwin.Dock AutoHide; killall -9 Dock; '
           'rm -rf ~/xmas ~/text', 30)
     m.key('esc')
+    # the Dock draws the picture under Finder's desktop, one that starts later must not cover it
+    before = settle('6-13-dock-again', 15)
+    m.click(0.92, 0.6, 'right')
+    check(differ(before, settle('6-14-right-desktop')) > 2000, 'the desktop has its menu after the Dock started again')
+    m.key('esc')
+    time.sleep(1)
 
 
 PANES = ('appearance wallpaper users accessibility boot services kexts session displays network sound power input '
