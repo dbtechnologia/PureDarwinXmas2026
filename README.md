@@ -47,7 +47,7 @@ Not wired yet: CD and DVD drives, microphones through AudioQueue, compressed for
 
 Applications tell each other when they launch, become active, hide or quit through `notify(3)`: `org.puredarwin.appkit.launched`, `org.puredarwin.appkit.active` (its state is the active process) and `org.puredarwin.appkit.app.<pid>` (what an application says about itself, and the commands `NSRunningApplication` sends it). `CoreWLAN` hears of Wi-Fi changes through `org.puredarwin.wifi.changed`.
 
-What has failed so far, why, and what fixed it is listed in [PROBLEMAS.md](PROBLEMAS.md) (in Portuguese).
+[<kbd>Hardware support</kbd>](HARDWARE.md) [<kbd>Problems and fixes</kbd>](PROBLEMAS.md) (the second in Portuguese) say what has a driver and what has failed so far, why, and what fixed it.
 
 ## Updating an installed system
 

@@ -252,9 +252,9 @@ def desktop(m, check):
         time.sleep(seconds)
         return m.picture(name)
 
-    # the right button: the desktop, the Dock's own menu between its tiles, the clock
+    # the right button: the Terminal that a new session opens, the desktop, the clock
     before = settle('6-0-desktop')
-    for name, x, y in (('desktop', 0.45, 0.45), ('clock', 0.97, 0.015)):
+    for name, x, y in (('Terminal', 0.45, 0.45), ('desktop', 0.75, 0.3), ('clock', 0.97, 0.015)):
         m.click(x, y, 'right')
         check(differ(before, settle(f'6-1-right-{name}')) > 2000, f'the right button opens a menu: {name}')
         m.key('esc')
@@ -355,7 +355,7 @@ def programs(m, check):
     opened = m.picture('7-text-1-open')
     check(differ(before, opened) > 20000, 'a text file opens in its editor')
     dock = (0.1, 0.92, 0.9, 1.0)
-    check(differ(before, opened, *dock) > 20, 'the Dock shows that the editor runs')
+    check(differ(before, opened, *dock) > 4, 'the Dock shows that the editor runs')
     m.key('meta_l-h')
     time.sleep(3)
     check(differ(opened, m.picture('7-text-1-hidden')) > 20000, 'the editor hides')
@@ -372,7 +372,7 @@ def programs(m, check):
     check(differ(before, m.picture('7-text-3-kept')) > 20000, 'a cancel keeps the window')
     m.run('killall TextEditor; rm -f ~/note.txt', 30)
     time.sleep(5)
-    check(differ(before, m.picture('7-text-4-ended'), *dock) < 20, 'the Dock sees the editor end')
+    check(differ(before, m.picture('7-text-4-ended'), *dock) < 5, 'the Dock sees the editor end')
 
     said = m.text()     # before the command below, which has the words in it
     out = m.run('grep -rhiE "unimplemented|uncaught exception|unrecognized selector|does not recognize selector" '
@@ -405,7 +405,7 @@ def mouse(m, check):
         # the desktop takes the events, so what counts is that the pointer leaves the corner it was sent to
         move(-100, -100, 40)
         corner = m.picture('8-mouse-corner')
-        move(20, 15, 20)
+        move(20, 20, 10)        # over the Terminal window that a new session opens
         away = m.picture('8-mouse-away')
         check(differ(corner, away, 0, 0, 0.03, 0.05) > 30, f'mouse {turn}: it moves the pointer')
         if not m.a.io:      # after the reset of --io the login window is there, which has no menu

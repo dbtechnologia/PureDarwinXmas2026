@@ -2,6 +2,8 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 # PC hardware support
 
+[<kbd>Home</kbd>](README.md) [<kbd>Hardware support</kbd>](HARDWARE.md) [<kbd>Problems and fixes</kbd>](PROBLEMAS.md)
+
 What the x86_64 desktop image has a driver for, by machine generation and by device. "Has a driver" means the
 driver is built, linked into the kernel collections and matches the device. It does not mean that somebody has
 seen it work: see [Tested](#tested) for that, the list is short.

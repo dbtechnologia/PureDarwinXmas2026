@@ -2,9 +2,11 @@
 
 # Problemas e soluções
 
+[<kbd>Início</kbd>](README.md) [<kbd>Suporte por aparelho</kbd>](HARDWARE.md) [<kbd>Problemas e soluções</kbd>](PROBLEMAS.md)
+
 Catálogo do que falhou, por que falhou e o que resolveu. Leia antes de mexer em uma parte do sistema: a causa pode
-já estar aqui. O suporte a cada aparelho fica em [HARDWARE.md](HARDWARE.md) e a ordem do boot em
-[README.md](README.md#what-starts-when); aqui não se repete nenhum dos dois.
+já estar aqui. O suporte a cada aparelho e a [<kbd>ordem do boot</kbd>](README.md#what-starts-when) ficam nas outras
+páginas e não se repetem aqui.
 
 Como anotar:
 
@@ -12,37 +14,60 @@ Como anotar:
 - O número (`USB-3`) não muda e serve para citar a entrada em commits e conversas.
 - Situação: **Resolvido no aparelho** (visto funcionando no computador real), **Resolvido no emulador** (só no QEMU),
   **Só compilado** ou **Aberto**.
+- Uma entrada nova ganha uma linha no índice, em lista e com o número em `<kbd>`: listas quebram a linha em telas
+  pequenas, tabelas não.
 - Causa provada e causa provável são coisas diferentes. Diga qual das duas é.
 
 ## Índice
 
-| Número | Problema | Situação |
-| --- | --- | --- |
-| [USB-1](#usb-1-pendrive-não-monta-em-usb-2) | Pendrive não monta em USB 2 | Resolvido no aparelho (Dell N4050) |
-| [USB-2](#usb-2-nenhum-mouse-usb-funciona-no-dell-n4050) | Nenhum mouse USB funciona no Dell N4050 | Resolvido no emulador, falta o Dell |
-| [USB-3](#usb-3-a-tela-repete-invalid-read-on-a-stalled-pipe-ao-desligar) | A tela repete "invalid read on a stalled pipe" ao desligar | Resolvido no emulador, falta o Dell |
-| [USB-4](#usb-4-double-fault-ao-iniciar-por-usb-2) | Double fault ao iniciar por USB 2 | Resolvido no emulador |
-| [USB-5](#usb-5-pendrive-que-para-de-responder) | Pendrive que para de responder | Resolvido no emulador, falta o Mac mini |
-| [USB-6](#usb-6-metade-dos-movimentos-do-mouse-se-perde) | Metade dos movimentos do mouse se perde | Resolvido no emulador, falta o Dell |
-| [FS-1](#fs-1-pendrive-exfat-ou-ntfs-é-ignorado) | Pendrive exFAT ou NTFS é ignorado | exFAT resolvido no emulador, NTFS aberto |
-| [MEM-1](#mem-1-a-máquina-trava-quando-a-ram-enche) | A máquina trava quando a RAM enche | Resolvido no emulador, falta o Dell |
-| [MEM-2](#mem-2-a-máquina-trava-quando-ram-e-disco-enchem) | A máquina trava quando RAM e disco enchem | Resolvido no emulador |
-| [MEM-3](#mem-3-a-memória-de-vídeo-da-hd-3000-fica-presa-na-ram) | A memória de vídeo da HD 3000 fica presa na RAM | Só compilado, falta o Dell |
-| [BOOT-1](#boot-1-som-bluetooth-e-wi-fi-aparecem-tarde) | Som, Bluetooth e Wi-Fi aparecem tarde | Resolvido no emulador |
-| [APP-1](#app-1-um-aplicativo-fecha-sozinho-ao-usar-certas-funções) | Um aplicativo fecha sozinho ao usar certas funções | Resolvido no emulador, nem todos os métodos testados |
-| [APP-2](#app-2-aplicativos-não-percebem-os-outros) | Aplicativos não percebem os outros | Só compilado |
-| [APP-3](#app-3-imagens-não-aparecem-em-textos-rtfd) | Imagens não aparecem em textos RTFD | Só compilado |
-| [APP-4](#app-4-métodos-repetidos-no-appkit) | Métodos repetidos no AppKit | Só compilado |
-| [SOM-1](#som-1-o-sistema-não-toca-sons-de-aviso) | O sistema não toca sons de aviso | Só compilado |
-| [WIFI-1](#wifi-1-aplicativos-não-veem-o-wi-fi) | Aplicativos não veem o Wi-Fi | Só compilado, falta o Dell |
-| [APP-5](#app-5-a-checagem-framework-stubs-acusa-diferença) | A checagem `framework-stubs` acusa diferença | Resolvido |
-| [DESK-1](#desk-1-as-janelas-de-senha-recusam-a-senha-certa-e-não-fecham) | As janelas de senha recusam a senha certa e não fecham | Resolvido no emulador |
-| [DESK-2](#desk-2-cancelar-uma-cópia-deixa-arquivos-pela-metade) | Cancelar uma cópia deixa arquivos pela metade | Resolvido no emulador ao cancelar a senha, o resto só compilado |
-| [DESK-3](#desk-3-uma-pasta-aberta-por-outro-programa-não-aparece-no-finder) | Uma pasta aberta por outro programa não aparece no Finder | Resolvido no emulador |
-| [DESK-4](#desk-4-o-botão-direito-não-abre-menu-em-boa-parte-do-sistema) | O botão direito não abre menu em boa parte do sistema | Resolvido no emulador na área de trabalho e no relógio, o resto só compilado |
-| [DESK-5](#desk-5-finder-e-dock-com-poucas-opções) | Finder e Dock com poucas opções | Dock e lista resolvidos no emulador, o resto só compilado |
-| [DESK-6](#desk-6-a-senha-é-pedida-para-um-arquivo-que-será-recusado) | A senha é pedida para um arquivo que será recusado | Só compilado |
-| [TESTE-1](#teste-1-a-máquina-virtual-congela-ao-simular-um-pendrive-parado) | A máquina virtual congela ao simular um pendrive parado | Resolvido |
+Toque no número para abrir a entrada.
+
+**USB**
+
+- [<kbd>USB-1</kbd>](#usb-1-pendrive-não-monta-em-usb-2) Pendrive não monta em USB 2.<br>Resolvido no aparelho (Dell N4050).
+- [<kbd>USB-2</kbd>](#usb-2-nenhum-mouse-usb-funciona-no-dell-n4050) Nenhum mouse USB funciona no Dell N4050.<br>Resolvido no emulador, falta o Dell.
+- [<kbd>USB-3</kbd>](#usb-3-a-tela-repete-invalid-read-on-a-stalled-pipe-ao-desligar) A tela repete "invalid read on a stalled pipe" ao desligar.<br>Resolvido no emulador, falta o Dell.
+- [<kbd>USB-4</kbd>](#usb-4-double-fault-ao-iniciar-por-usb-2) Double fault ao iniciar por USB 2.<br>Resolvido no emulador.
+- [<kbd>USB-5</kbd>](#usb-5-pendrive-que-para-de-responder) Pendrive que para de responder.<br>Resolvido no emulador, falta o Mac mini.
+- [<kbd>USB-6</kbd>](#usb-6-metade-dos-movimentos-do-mouse-se-perde) Metade dos movimentos do mouse se perde.<br>Resolvido no emulador, falta o Dell.
+
+**Sistemas de arquivos**
+
+- [<kbd>FS-1</kbd>](#fs-1-pendrive-exfat-ou-ntfs-é-ignorado) Pendrive exFAT ou NTFS é ignorado.<br>exFAT resolvido no emulador, NTFS aberto.
+
+**Memória**
+
+- [<kbd>MEM-1</kbd>](#mem-1-a-máquina-trava-quando-a-ram-enche) A máquina trava quando a RAM enche.<br>Resolvido no emulador, falta o Dell.
+- [<kbd>MEM-2</kbd>](#mem-2-a-máquina-trava-quando-ram-e-disco-enchem) A máquina trava quando RAM e disco enchem.<br>Resolvido no emulador.
+- [<kbd>MEM-3</kbd>](#mem-3-a-memória-de-vídeo-da-hd-3000-fica-presa-na-ram) A memória de vídeo da HD 3000 fica presa na RAM.<br>Só compilado, falta o Dell.
+
+**Boot**
+
+- [<kbd>BOOT-1</kbd>](#boot-1-som-bluetooth-e-wi-fi-aparecem-tarde) Som, Bluetooth e Wi-Fi aparecem tarde.<br>Resolvido no emulador.
+
+**Aplicativos**
+
+- [<kbd>APP-1</kbd>](#app-1-um-aplicativo-fecha-sozinho-ao-usar-certas-funções) Um aplicativo fecha sozinho ao usar certas funções.<br>Resolvido no emulador, nem todos os métodos testados.
+- [<kbd>APP-2</kbd>](#app-2-aplicativos-não-percebem-os-outros) Aplicativos não percebem os outros.<br>Só compilado.
+- [<kbd>APP-3</kbd>](#app-3-imagens-não-aparecem-em-textos-rtfd) Imagens não aparecem em textos RTFD.<br>Só compilado.
+- [<kbd>APP-4</kbd>](#app-4-métodos-repetidos-no-appkit) Métodos repetidos no AppKit.<br>Só compilado.
+- [<kbd>SOM-1</kbd>](#som-1-o-sistema-não-toca-sons-de-aviso) O sistema não toca sons de aviso.<br>Só compilado.
+- [<kbd>WIFI-1</kbd>](#wifi-1-aplicativos-não-veem-o-wi-fi) Aplicativos não veem o Wi-Fi.<br>Só compilado, falta o Dell.
+- [<kbd>APP-5</kbd>](#app-5-a-checagem-framework-stubs-acusa-diferença) A checagem `framework-stubs` acusa diferença.<br>Resolvido.
+
+**Área de trabalho**
+
+- [<kbd>DESK-1</kbd>](#desk-1-as-janelas-de-senha-recusam-a-senha-certa-e-não-fecham) As janelas de senha recusam a senha certa e não fecham.<br>Resolvido no emulador.
+- [<kbd>DESK-2</kbd>](#desk-2-cancelar-uma-cópia-deixa-arquivos-pela-metade) Cancelar uma cópia deixa arquivos pela metade.<br>Resolvido no emulador ao cancelar a senha, o resto só compilado.
+- [<kbd>DESK-3</kbd>](#desk-3-uma-pasta-aberta-por-outro-programa-não-aparece-no-finder) Uma pasta aberta por outro programa não aparece no Finder.<br>Resolvido no emulador.
+- [<kbd>DESK-4</kbd>](#desk-4-o-botão-direito-não-abre-menu-em-boa-parte-do-sistema) O botão direito não abre menu em boa parte do sistema.<br>Resolvido no emulador na área de trabalho e no relógio, o resto só compilado.
+- [<kbd>DESK-5</kbd>](#desk-5-finder-e-dock-com-poucas-opções) Finder e Dock com poucas opções.<br>Dock e lista resolvidos no emulador, o resto só compilado.
+- [<kbd>DESK-6</kbd>](#desk-6-a-senha-é-pedida-para-um-arquivo-que-será-recusado) A senha é pedida para um arquivo que será recusado.<br>Só compilado.
+
+**Testes**
+
+- [<kbd>TESTE-1</kbd>](#teste-1-a-máquina-virtual-congela-ao-simular-um-pendrive-parado) A máquina virtual congela ao simular um pendrive parado.<br>Resolvido.
+- [<kbd>TESTE-2</kbd>](#teste-2-contar-os-movimentos-do-mouse-no-console-não-prova-nada) Contar os movimentos do mouse no console não prova nada.<br>Resolvido.
 
 ## USB
 
@@ -67,7 +92,9 @@ Partes: `AppleUSBEHCI` (USB 2), `RavynXHCIPort` (USB 3), `IOUSBMassStorage` (pen
 - **Solução:** uma fila para cada leitura, que fica aberta até o mouse responder, e limpeza do tradutor do hub quando
   um pedido de controle passa do tempo. `PDUSBHIDDevice` aceita mouses que recusam SET_PROTOCOL ou o descritor de
   relatório. Commit `00a830d9b`, que só funciona junto com `4cc1a035c` (USB-4).
-- **Provas:** no QEMU, com a imagem mínima, mouse plugado, retirado e plugado de novo em USB 2 e USB 3.
+- **Provas:** no QEMU, mouse plugado, retirado e plugado de novo em USB 2 e USB 3. Com a imagem 52407577830 ele move
+  o ponteiro na área de trabalho (`xmas-boot.yml`, execução 52432320366); com a mínima, os botões chegam certos ao
+  sistema.
 - **Se voltar no Dell:** iniciar com `pdehcitrace=1` e procurar `PDUSBHIDDevice` no log. A linha diz o fabricante, o
   modelo e o erro da leitura.
 
@@ -80,7 +107,8 @@ Partes: `AppleUSBEHCI` (USB 2), `RavynXHCIPort` (USB 3), `IOUSBMassStorage` (pen
 - **Solução:** os dois drivers foram removidos. `PDUSBHIDDevice` limpa a porta, espera cada vez mais entre as
   tentativas, avisa uma vez e para quando o aparelho sai. O controlador USB 2 para no desligamento, depois que os
   discos são gravados, como o USB 3 já fazia. Commit `00a830d9b`.
-- **Provas:** desligamento completo no QEMU com o mouse plugado, em USB 2 e USB 3.
+- **Provas:** desligamento completo no QEMU com o mouse plugado, em SATA, USB 2 e USB 3, com a imagem 52407577830
+  (execução 52428766538).
 - **Regra:** todo driver que lê uma porta USB em laço precisa chamar `ClearPipeStall` depois de um erro e sair em
   `kIOReturnNoDevice`.
 
@@ -101,14 +129,16 @@ Partes: `AppleUSBEHCI` (USB 2), `RavynXHCIPort` (USB 3), `IOUSBMassStorage` (pen
   viravam mais de 30, e os erros do USB 3 só iam para a porta serial.
 - **Solução:** recuperação do padrão Bulk-Only, depois reset da porta do pendrive; limites em tempo real; erros no log
   do sistema. Commits `d3fd8ee34`, `c31e8ba09` e `b4355e45f`.
-- **Provas:** no QEMU, com a imagem mínima, um disco que fica mais de 8 segundos sem responder se recupera em USB 2 e
-  USB 3.
+- **Provas:** no QEMU, um disco que fica mais de 8 segundos sem responder se recupera em USB 2 e USB 3, com a imagem
+  mínima e com a 52407577830 (execução 52432320366, casos `ehci-2g` e `xhci-2g`).
 
 ### USB-6: Metade dos movimentos do mouse se perde
 
 - **Causa (provada no código):** as leituras esperavam sempre o mesmo valor do bit de alternância, e o controlador
   descartava um pacote sim, um não.
 - **Solução:** guardar o bit de cada porta. Commit `6eecde697`.
+
+[<kbd>Voltar ao índice</kbd>](#índice)
 
 ## Sistemas de arquivos
 
@@ -117,6 +147,8 @@ Partes: `AppleUSBEHCI` (USB 2), `RavynXHCIPort` (USB 3), `IOUSBMassStorage` (pen
 - **Causa:** só havia driver de FAT32. Cartões e pendrives acima de 32 GB vêm em exFAT.
 - **Solução:** `exfat.kext` e `exfat.fs`, só leitura. Commit `938d942db`. NTFS continua sem driver.
 - **Provas:** `xmas-boot.yml`, caso `exfat`, execuções 52285214192 e 52386848707.
+
+[<kbd>Voltar ao índice</kbd>](#índice)
 
 ## Memória
 
@@ -155,6 +187,8 @@ Partes: `osfmk/vm` do XNU (compressão e swap), `ext4` (arquivos de swap), `fbsd
 - **Provas:** só o código que guarda e devolve as páginas, fora do kernel. O QEMU não tem HD 3000.
 - **No Dell:** `pd-gfxinfo` depois de abrir muitas janelas.
 
+[<kbd>Voltar ao índice</kbd>](#índice)
+
 ## Boot
 
 ### BOOT-1: Som, Bluetooth e Wi-Fi aparecem tarde
@@ -163,6 +197,8 @@ Partes: `osfmk/vm` do XNU (compressão e swap), `ext4` (arquivos de swap), `fbsd
   livres para a coleção de boot, então Wi-Fi grande e vídeo não cabem nela.
 - **Solução:** o `rc.server` carrega a auxiliar antes dos serviços; áudio e câmera USB foram para a coleção de boot.
   Commits `126a3c7c0` e `6ac1b0807`.
+
+[<kbd>Voltar ao índice</kbd>](#índice)
 
 ## Aplicativos
 
@@ -228,6 +264,8 @@ Partes: AppKit, `NSWorkspace` e `NSRunningApplication` (ligações entre aplicat
 - **Regra:** só atualize a lista de símbolos se a mudança for proposital. Mudar cabeçalhos ou símbolos públicos do
   AppKit, AudioToolbox ou CoreWLAN recompila Qt, Skia e Ladybird, e pode passar das 6 horas de limite.
 
+[<kbd>Voltar ao índice</kbd>](#índice)
+
 ## Área de trabalho
 
 Partes: Finder, Dock, barra de menus, Ajustes e a janela de senha, em `src/Userspace/Argon`. O caso `desktop` do
@@ -284,6 +322,8 @@ Partes: Finder, Dock, barra de menus, Ajustes e a janela de senha, em `src/Users
 - **Solução:** o Finder recusa antes de pedir a senha e diz o motivo. Commit `3ff72cd6e`.
 - **Provas:** falta uma imagem com o commit. O caso `desktop` já confere.
 
+[<kbd>Voltar ao índice</kbd>](#índice)
+
 ## Testes
 
 Antes de gerar a imagem completa, que leva mais de 2 horas:
@@ -299,5 +339,14 @@ Uma máquina virtual não tem HD 3000, placa Atheros nem hubs com tradutor USB 2
 - **Sintoma:** panic "IPI timeout, unresponsive CPU" no caso `xhci-2g`, execução 52386848707. Parece erro do kernel.
 - **Causa (provável):** o teste limitava o disco a 512 bytes por segundo. Quando o driver desiste de um pedido, o QEMU
   espera esse pedido terminar com a máquina inteira parada. A essa velocidade, são minutos.
-- **Solução:** 6000 bytes por segundo, que passa do limite de 8 segundos do driver sem congelar por muito tempo. Com
-  esse valor o panic não aconteceu. Commit `4cc1a035c`.
+- **Solução:** 4000 bytes por segundo, que passa do limite de 8 segundos do driver sem congelar por muito tempo. Com
+  6000 a imagem completa nem chegava ao limite. Commits `4cc1a035c` e `af32e82f3`.
+
+### TESTE-2: Contar os movimentos do mouse no console não prova nada
+
+- **Sintoma:** o teste dizia que o mouse USB não funcionava, mas o ponteiro andava.
+- **Causa (provada):** a área de trabalho lê a mesma fila de eventos e chega antes do `mousemon`.
+- **Solução:** o teste compara capturas da tela. As capturas do que falhou vão também para o log, em linhas `PICTURE`
+  (JPEG em base64), porque nem todo ambiente consegue baixar os artefatos. Commit `af32e82f3`.
+
+[<kbd>Voltar ao índice</kbd>](#índice)
