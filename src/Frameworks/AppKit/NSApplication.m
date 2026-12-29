@@ -1173,6 +1173,9 @@ static NSWindow *serverFocusWindow;
 // focus moving between this app's windows arrives as a loss then a gain, so a loss waits a moment
 -(void)_serverFocusWindow:(NSWindow *)window gained:(BOOL)gained {
    if(gained){
+    // a window opened while the app was hidden brings the others back, a focus from before -hide: does not
+    if(_isHidden && [window isVisible])
+     [self unhideWithoutActivation];
     serverFocusWindow=window;
     [self _setActiveFromServer:YES];
     return;
@@ -2231,6 +2234,10 @@ static void dumpViewTree(NSView *view,int depth){
 -(void)_checkForTerminate {
    NSInteger  count=[_windows count];
 
+   // the windows of a hidden app are off the screen, not closed
+   if(_isHidden)
+    return;
+
    // as on macOS an app outlives its last window unless its delegate asks otherwise
    if(![_delegate respondsToSelector:@selector(applicationShouldTerminateAfterLastWindowClosed:)])
     return;
@@ -2249,6 +2256,9 @@ static void dumpViewTree(NSView *view,int depth){
 }
 
 -(void)_checkForAppActivation {
+    // the windows -hide: took away stay away until -unhide:, this runs before every event
+    if(_isHidden)
+        return;
     if([self isActive])
         [_windows makeObjectsPerformSelector:@selector(_showForActivation)];
     else
@@ -2657,6 +2667,8 @@ static id PDSupplementalTarget(id responder,SEL action,id sender) {
  * observers rely on. Raising above other applications is the compositor's
  * decision, which is why the flag has nothing to act on. */
 -(void)activateIgnoringOtherApps:(BOOL)flag {
+   if(_isHidden)
+    [self unhideWithoutActivation];
    if(_isActive)
     return;
 
@@ -2976,12 +2988,13 @@ static NSArray *orderBeforeHiding;
         [orderBeforeHiding release];
         orderBeforeHiding=[_orderedWindows copy];
         [[NSNotificationCenter defaultCenter]postNotificationName:NSApplicationWillHideNotification object:self];
-        [_windows makeObjectsPerformSelector:@selector(_forcedHideForDeactivation)];//do no use orderOut here ist causes the application to quit if no window is visible
+        _isHidden=YES;
+        [_windows makeObjectsPerformSelector:@selector(_forcedHideForDeactivation)];
+        [self deactivate];
         [[NSNotificationCenter defaultCenter]postNotificationName:NSApplicationDidHideNotification object:self];
         [[[NSWorkspace sharedWorkspace] notificationCenter] postNotificationName:NSWorkspaceDidHideApplicationNotification object:[NSWorkspace sharedWorkspace]
             userInfo:@{ NSWorkspaceApplicationKey : [NSRunningApplication currentApplication] }];
     }
-    _isHidden=YES;
     [self _pdPublishState];
 }
 

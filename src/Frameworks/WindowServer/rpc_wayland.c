@@ -92,6 +92,7 @@ struct wsWindow {
     // the app drew a newer picture than the one last put on the surface: it was hidden, not configured
     // yet or every frame was busy. Changed under pixelsLock, like everything that attaches a buffer
     int drawnUnshown;
+    int hiddenFullscreen; // it was in full screen when it was taken off the screen
     // a GPU buffer the window shows instead of the frames above, made once from the window's dma-buf
     struct {
         struct wl_buffer *buffer;
@@ -3303,6 +3304,33 @@ static void windowTakeOff(struct wsWindow *window, int state) {
     pthread_mutex_unlock(&ws.pixelsLock);
 }
 
+// Detaching the buffer took a minimized or hidden window off the screen, and without a new one it never reappears.
+// Requests for the state it comes back in go before this. Does nothing for a window that is on the screen
+static void windowPutBack(struct wsWindow *window, int state) {
+    if (window->state != MINIMIZED && window->state != HIDDEN)
+        return;
+    // a surface without its role yet is mapped by the first flush instead
+    window->state = state;
+    // a menu drawn while hidden has no flush coming, its popup is made as it shows
+    if (!windowHasRole(window) && windowWantsPopup(window->level) && window->pixels != NULL)
+        windowEnsureRole(window);
+    pthread_mutex_lock(&ws.pixelsLock);
+    if (window->layerNeedsConfigure) {
+        /* Start a fresh layer role on the detached surface.
+         * Its configure listener will restore the frame. */
+        windowDestroyRole(window);
+        window->layerNeedsConfigure = 1;
+        windowCreateRole(window, window->title);
+        wl_surface_commit(window->surface);
+    } else if (window->toplevel != NULL && !window->acked) {
+        // Unmapping an xdg-toplevel requires a fresh configure before its next buffer.
+        wl_surface_commit(window->surface);
+    } else if (windowShow(window)) {
+        wl_surface_commit(window->surface);
+    }
+    pthread_mutex_unlock(&ws.pixelsLock);
+}
+
 static kern_return_t windowModifyState(struct wsRPCWindow *msg) {
     struct wsWindow *window = windowForID(msg->windowID);
 
@@ -3410,55 +3438,39 @@ static kern_return_t windowModifyState(struct wsRPCWindow *msg) {
                  * through a taskbar protocol - and a window minimized that way
                  * can never be restored. Unmapping looks the same and is
                  * reversible, which is what -deminiaturize: needs. */
+                if (window->state == FULLSCREEN)
+                    window->hiddenFullscreen = 1;
                 windowTakeOff(window, MINIMIZED);
                 break;
             case MAXIMIZED:
                 if (window->toplevel != NULL && window->state == FULLSCREEN)
                     xdg_toplevel_unset_fullscreen(window->toplevel);
+                if (window->toplevel != NULL && window->hiddenFullscreen)
+                    xdg_toplevel_unset_fullscreen(window->toplevel);
+                window->hiddenFullscreen = 0;
                 if (window->toplevel != NULL) { xdg_toplevel_set_maximized(window->toplevel); }
+                windowPutBack(window, MAXIMIZED);
                 break;
             case FULLSCREEN:
                 if (window->toplevel != NULL)
                     xdg_toplevel_set_fullscreen(window->toplevel, NULL);
+                window->hiddenFullscreen = 0;
+                windowPutBack(window, FULLSCREEN);
                 break;
             case NORMAL:
-                if (window->toplevel != NULL && window->state == FULLSCREEN)
+                if (window->toplevel != NULL && (window->state == FULLSCREEN || window->hiddenFullscreen))
                     xdg_toplevel_unset_fullscreen(window->toplevel);
-                else if (window->toplevel != NULL) { xdg_toplevel_unset_maximized(window->toplevel); }
-                /* window->state is still the *previous* state here - it is
-                 * assigned after this switch - so this is the test for "coming
-                 * back from an unmapped state". Both MINIMIZED and HIDDEN
-                 * detach the buffer, and without re-attaching it the window
-                 * never reappears however often NORMAL is sent. */
-                if (window->state == MINIMIZED || window->state == HIDDEN) {
-                    // a surface without its role yet is mapped by the first flush instead
-                    window->state = NORMAL;
-                    // a menu drawn while hidden has no flush coming, its popup is made as it shows
-                    if (!windowHasRole(window) && windowWantsPopup(window->level) && window->pixels != NULL)
-                        windowEnsureRole(window);
-                    pthread_mutex_lock(&ws.pixelsLock);
-                    if (window->layerNeedsConfigure) {
-                        /* Start a fresh layer role on the detached surface.
-                         * Its configure listener will restore the frame. */
-                        windowDestroyRole(window);
-                        window->layerNeedsConfigure = 1;
-                        windowCreateRole(window, window->title);
-                        wl_surface_commit(window->surface);
-                    } else if (window->toplevel != NULL && !window->acked) {
-                        // Unmapping an xdg-toplevel requires a fresh configure before its next buffer.
-                        wl_surface_commit(window->surface);
-                    } else if (windowShow(window)) {
-                        wl_surface_commit(window->surface);
-                    }
-                    pthread_mutex_unlock(&ws.pixelsLock);
-                }
+                if (window->toplevel != NULL && window->state != FULLSCREEN)
+                    xdg_toplevel_unset_maximized(window->toplevel);
+                window->hiddenFullscreen = 0;
+                windowPutBack(window, NORMAL);
                 break;
             case HIDDEN:
-                // an app that unzooms a window it has not shown yet sends hidden, which must still end the maximise
-                if (window->toplevel != NULL && window->state == MAXIMIZED)
-                    xdg_toplevel_unset_maximized(window->toplevel);
+                // a maximized or full screen window keeps that until it comes back, which says what it is by then
                 /* Wayland has no hide; the surface is unmapped by attaching a
                  * null buffer. */
+                if (window->state == FULLSCREEN)
+                    window->hiddenFullscreen = 1;
                 windowTakeOff(window, HIDDEN);
                 break;
             default:

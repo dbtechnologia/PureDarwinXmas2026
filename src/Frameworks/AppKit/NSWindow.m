@@ -3780,7 +3780,8 @@ static char restorableKey, fullScreenFrameKey, restorationClassKey;
 }
 
 -(void)_forcedHideForDeactivation {
-    if([self isVisible]){
+    // a minimized window is off the screen already and has to stay minimized
+    if([self isVisible] && ![self isMiniaturized]){
         _hiddenForDeactivate=YES;
         // -hide: takes the window off the screen, -unhide: puts it back
         [self hideWindow];
@@ -4531,12 +4532,13 @@ static char restorableKey, fullScreenFrameKey, restorationClassKey;
     strncpy(data.title, [_title UTF8String], sizeof(data.title));
     if(_isMiniaturized == YES)
         data.state = MINIMIZED;
+    // before the next two: a zoomed or full screen window can be hidden too
+    else if(_isVisible == NO)
+        data.state = HIDDEN;
     else if(_styleMask & NSFullScreenWindowMask)
         data.state = FULLSCREEN;
     else if(_isZoomed == YES)
         data.state = MAXIMIZED;
-    else if(_isVisible == NO)
-        data.state = HIDDEN;
     if(getenv("PD_WS_TRACE"))
         fprintf(stderr,"AppKit: window %ld state %d, visible %d\n",_number,data.state,_isVisible);
     NSMutableArray *ordered = [NSApp _orderedWindowNumbers];
