@@ -48,7 +48,7 @@ Toque no número para abrir a entrada.
 **Aplicativos**
 
 - [<kbd>APP-1</kbd>](#app-1-um-aplicativo-fecha-sozinho-ao-usar-certas-funções) Um aplicativo fecha sozinho ao usar certas funções.<br>Resolvido no emulador, nem todos os métodos testados.
-- [<kbd>APP-2</kbd>](#app-2-aplicativos-não-percebem-os-outros) Aplicativos não percebem os outros.<br>Só compilado.
+- [<kbd>APP-2</kbd>](#app-2-aplicativos-não-percebem-os-outros) Aplicativos não percebem os outros.<br>Dock resolvido no emulador, ocultar só compilado.
 - [<kbd>APP-3</kbd>](#app-3-imagens-não-aparecem-em-textos-rtfd) Imagens não aparecem em textos RTFD.<br>Só compilado.
 - [<kbd>APP-4</kbd>](#app-4-métodos-repetidos-no-appkit) Métodos repetidos no AppKit.<br>Só compilado.
 - [<kbd>SOM-1</kbd>](#som-1-o-sistema-não-toca-sons-de-aviso) O sistema não toca sons de aviso.<br>Só compilado.
@@ -223,7 +223,12 @@ Partes: AppKit, `NSWorkspace` e `NSRunningApplication` (ligações entre aplicat
   `NSApplication` recebia só 4 dos 15 avisos.
 - **Solução:** avisos por `notify(3)`, com os nomes no [README.md](README.md), e uma tabela com os 15 avisos do
   delegate. Commit `5c6dd772f`.
-- **Provas:** só a compilação. Falta um teste que abra, oculte e feche um aplicativo com outro olhando.
+- **Ocultar não ocultava (causa provada no código):** Command+H tirava as janelas, e a volta seguinte do laço de
+  eventos as mostrava de novo, porque o aplicativo ainda constava como ativo. Uma janela ampliada ou em tela cheia nem
+  saía da tela: esse estado passava na frente do oculto. Agora o aplicativo oculto deixa de ser o ativo, as janelas só
+  voltam quando ele é reaberto ou ativado, e ele não encerra por falta de janela visível. Commit `db242a2a3`.
+- **Provas:** o Dock marca o editor quando ele abre, imagem 52407577830. Ocultar falhou na execução 52432320366, antes da
+  correção, que só foi compilada. O caso `desktop` já confere.
 
 ### APP-3: Imagens não aparecem em textos RTFD
 
