@@ -12,7 +12,7 @@ out and plugged in again. With --off, which needs --login for the password, the 
 at the end with the mouse still in, and the machine has to switch itself off.
 With --swap processes hold more memory than the machine has, which must reach the swap files and come back intact.
 """
-import argparse, json, os, re, socket, subprocess, sys, threading, time
+import argparse, base64, json, os, re, socket, subprocess, sys, threading, time
 
 RAISED = re.compile(rb'uncaught exception|unrecognized selector|does not recognize selector', re.I)
 PROMPT = re.compile(rb'user@puredarwin')
@@ -24,6 +24,7 @@ class Machine:
     def __init__(self, a):
         self.a = a
         self.log = b''
+        self.shots, self.wanted = [], []
         self.lock = threading.Lock()
         usb = 'xhci' if a.bus != 'ehci' else 'ehci'
         cmd = ['qemu-system-x86_64', '-machine', 'q35,accel=kvm', '-cpu', a.cpu, '-smp', '4', '-m', str(a.mem),
@@ -106,6 +107,18 @@ class Machine:
         if os.path.exists('shot.ppm'):
             with open(f'{self.a.out}/{name}.png', 'wb') as f:
                 subprocess.run(['pnmtopng', 'shot.ppm'], stdout=f, stderr=subprocess.DEVNULL)
+            self.shots.append(name)
+
+    def keep_last(self):
+        """Remembers the last three pictures, for the log."""
+        self.wanted += [n for n in self.shots[-3:] if n not in self.wanted]
+
+    def show_wanted(self):
+        """The pictures of what failed, small and as text: a log can be read where the artifacts cannot be fetched."""
+        for name in self.wanted[:12]:
+            small = subprocess.run(f"pngtopnm '{self.a.out}/{name}.png' | pnmscale -xsize 800 | pnmtojpeg -quality 45",
+                                   shell=True, capture_output=True).stdout
+            print(f'PICTURE {name} {base64.b64encode(small).decode()}', flush=True)
 
     def run(self, cmd, timeout):
         """One shell command on the console, returns its output or None."""
@@ -384,18 +397,24 @@ def mouse(m, check):
             return
         m.hmp('mouse_set ' + found.group(1))
 
-        def move():
-            for _ in range(60):
-                m.hmp('mouse_move 5 3')
-                time.sleep(0.05)
-            for buttons in (1, 0) * 5:
-                m.hmp(f'mouse_button {buttons}')
-                time.sleep(0.1)
+        def move(x, y, times):
+            for _ in range(times):
+                m.hmp(f'mouse_move {x} {y}')
+            time.sleep(2)
 
-        threading.Timer(4, move).start()
-        # the desktop reads the same queue, so only a part of the events is seen here
-        out = m.run('mousemon & p=$!; sleep 16; kill $p', 60) or ''
-        check(bool(re.search(r'dx=[1-9]\d* dy=[1-9]', out)), f'mouse {turn}: its moves arrive')
+        # the desktop takes the events, so what counts is that the pointer leaves the corner it was sent to
+        move(-100, -100, 40)
+        corner = m.picture('8-mouse-corner')
+        move(20, 15, 20)
+        away = m.picture('8-mouse-away')
+        check(differ(corner, away, 0, 0, 0.03, 0.05) > 30, f'mouse {turn}: it moves the pointer')
+        if not m.a.io:      # after the reset of --io the login window is there, which has no menu
+            for down in (True, False):
+                m.command('input-send-event', events=[{'type': 'btn', 'data': {'down': down, 'button': 'right'}}])
+                time.sleep(0.3)
+            time.sleep(3)
+            check(differ(away, m.picture('8-mouse-menu')) > 2000, f'mouse {turn}: its right button opens a menu')
+            m.key('esc')
         if turn == 'plugged in':
             m.hmp('device_del mouse')
             time.sleep(8)
@@ -471,6 +490,7 @@ def main():
         print(('PASS ' if ok else 'FAIL ') + what, flush=True)
         if not ok:
             bad.append(what)
+            m.keep_last()
         return ok
 
     up = check(m.wait(PROMPT, 300), 'the console shell starts')
@@ -534,10 +554,10 @@ def main():
     stalled = None
     if up and a.stall:
         stalled = len(m.text())
-        # at this rate 64 KiB take 11 seconds, longer than the 8 the drivers wait for a read. It must not be much
+        # at this rate 48 KiB take 12 seconds, longer than the 8 the drivers wait for a read. It must not be much
         # longer: the reset makes the emulator drop the request, and the whole machine stands still until that
         # request is through
-        m.hmp('block_set_io_throttle system 6000 0 0 0 0 0')
+        m.hmp('block_set_io_throttle system 4000 0 0 0 0 0')
         threading.Timer(40, lambda: m.hmp('block_set_io_throttle system 0 0 0 0 0 0')).start()
         # what is read may be in memory already, what is written and synced has to reach the disk
         print('disk before:', m.moved(), flush=True)
@@ -567,6 +587,7 @@ def main():
     if m.q.poll() is None:
         m.stop()
     if bad:
+        m.show_wanted()
         print('--- end of the serial log\n' + m.text()[-6000:].decode('utf-8', 'replace'))
     print('RESULT', 'failed: ' + ', '.join(bad) if bad else 'passed')
     sys.exit(1 if bad else 0)
